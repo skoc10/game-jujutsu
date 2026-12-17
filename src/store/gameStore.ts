@@ -1,0 +1,339 @@
+import { create } from 'zustand';
+import { playSfx, setMuted, startAmbience, unlockAudio } from '../audio/sfx';
+import { getHero, type HeroId } from '../data/heroes';
+import { quests } from '../data/quests';
+import { loadBindings, rebind, saveBindings, type BindAction, type Bindings } from '../world/bindings';
+import { npcLines } from '../data/npcs';
+import { guardianCount } from '../data/traps';
+import { getSpirit } from '../data/spirits';
+import { relicCount } from '../world/progress';
+import { createCombat, FORM_RELICS, isBoss, resetCombat, SCROLL_VALUE, type CombatAction, type CombatEvent } from '../world/combat';
+import { START } from '../world/layout';
+import {
+  createProgress,
+  gainMastery,
+  gainXp,
+  getSkillInfo,
+  learn,
+  maxHpAt,
+  rankOf,
+  recordUse,
+  skillLevel,
+  TREE_NAMES,
+  type Progress,
+  type SkillId,
+} from '../world/progress';
+
+export type GameMode = 'title' | 'select' | 'explore' | 'complete';
+export type Stance = 'fist' | 'blade';
+
+/** The player's pose in the world. Mutated every frame, so it lives outside React state. */
+export const player = { x: START.x, z: START.z, y: 0, yaw: START.yaw, pitch: 0 };
+
+/** The open-world fight. Stepped every frame, so it also lives outside React state. */
+export const combat = createCombat();
+
+/** Buttons pressed since the last frame, waiting for the simulation. */
+export const pendingActions: CombatAction[] = [];
+
+/** Combat events waiting to be drawn and voiced by the 3D scene. */
+export const fxQueue: CombatEvent[] = [];
+
+/** Low-frequency readout for the exploration HUD. */
+export interface HudInfo {
+  distance: number;
+  /** Radians; 0 = straight ahead, positive = to the right. */
+  bearing: number;
+  label: string;
+  /** e.g. "E: Muhafız Taşını etkinleştir" */
+  prompt: string | null;
+  hp: number;
+  essence: number;
+  /** Blights currently hunting the player. */
+  foes: number;
+  combo: number;
+  /** Seconds of Flow left. */
+  flow: number;
+  /** Seconds of the open domain left. */
+  domain: number;
+  /** The great blight or guardian being fought, if any. */
+  boss: { name: string; rank: string; hp: number; maxHp: number } | null;
+  /** Seconds of the strongest form left, and until it is ready again. */
+  form: number;
+  formIn: number;
+  /** The hunter is slowed by frost. */
+  slowed: boolean;
+  veil: boolean;
+  guarding: boolean;
+  orb: string | null;
+  mount: number;
+  /** Highest grade among the blights nearby. */
+  topRank: string | null;
+  /** Seconds left per skill; only skills on cooldown are listed. */
+  cooldowns: Partial<Record<CombatAction, number>>;
+}
+
+interface GameStore {
+  mode: GameMode;
+  /** Index into `quests`. */
+  stage: number;
+  /** Objective items finished in the current stage. */
+  done: string[];
+  hud: HudInfo;
+  /** Short message shown briefly after an event. */
+  toast: { seq: number; text: string } | null;
+  progress: Progress;
+  /** Fists or blade: decides what the mouse buttons do. */
+  stance: Stance;
+  /** Chests already opened. */
+  opened: string[];
+  /** The fellow hunter travelling with the player, if one was asked along. */
+  companion: HeroId | null;
+  /** How many times each village hunter has been spoken to. */
+  talks: Record<string, number>;
+  talkTo: (id: HeroId) => void;
+  /** The spirit / orb wheel is open. */
+  wheelOpen: boolean;
+  setWheel: (open: boolean) => void;
+  announce: (text: string) => void;
+  bindings: Bindings;
+  muted: boolean;
+  /** The skill page is open (the game is paused behind it). */
+  panelOpen: boolean;
+  /** Bumped when the player is hurt, to flash the screen. */
+  hurtSeq: number;
+  applyCombat: (events: CombatEvent[]) => void;
+  learnSkill: (id: SkillId) => void;
+  setPanel: (open: boolean) => void;
+  swapStance: () => void;
+  openChest: (id: string) => void;
+  setBinding: (action: BindAction, code: string) => void;
+  toggleMute: () => void;
+  /** Opens the hunter select screen. */
+  chooseHero: () => void;
+  begin: (hero: HeroId) => void;
+  completeItem: (id: string) => void;
+  winBattle: () => void;
+  setHud: (hud: HudInfo) => void;
+}
+
+let toastSeq = 1;
+const toast = (text: string) => ({ seq: toastSeq++, text });
+
+const respawn = () => Object.assign(player, { x: START.x, z: START.z, y: 0, yaw: START.yaw, pitch: 0 });
+
+export const useGameStore = create<GameStore>((set, get) => ({
+  mode: 'title',
+  stage: 0,
+  done: [],
+  hud: { distance: 0, bearing: 0, label: '', prompt: null, hp: maxHpAt(1), essence: 0, foes: 0, combo: 0, flow: 0, domain: 0, boss: null, form: 0, formIn: 0, slowed: false, veil: false, guarding: false, orb: null, mount: 0, topRank: null, cooldowns: {} },
+  toast: null,
+  progress: createProgress(),
+  stance: 'fist',
+  opened: [],
+  companion: null,
+  talks: {},
+  wheelOpen: false,
+  setWheel: (wheelOpen) => set({ wheelOpen }),
+  announce: (text) => set({ toast: toast(text) }),
+  bindings: loadBindings(),
+  muted: false,
+  panelOpen: false,
+  hurtSeq: 0,
+
+  chooseHero: () => {
+    unlockAudio();
+    set({ mode: 'select' });
+  },
+
+  begin: (hero) => {
+    unlockAudio();
+    startAmbience();
+    respawn();
+    resetCombat(combat, 1, true);
+    combat.essence = 0;
+    pendingActions.length = 0;
+    set({
+      mode: 'explore',
+      stage: 0,
+      done: [],
+      opened: [],
+      companion: null,
+      talks: {},
+      stance: getHero(hero).startStance,
+      progress: createProgress(hero),
+      panelOpen: false,
+      toast: toast(quests[0]!.brief),
+    });
+  },
+
+  applyCombat: (events) => {
+    if (events.length === 0) return;
+    const before = get().progress;
+    let progress = before;
+    let message: string | null = null;
+    let hurt = false;
+    let down = false;
+    let bossDown = false;
+
+    for (const e of events) {
+      if (e.type === 'hit') progress = gainMastery(progress, e.tree, e.mastery);
+      else if (e.type === 'swing') {
+        const level = skillLevel(progress, e.skill);
+        progress = recordUse(progress, e.skill);
+        if (skillLevel(progress, e.skill) > level) message = `${getSkillInfo(e.skill).name} ${skillLevel(progress, e.skill)}. seviyeye ulaştı.`;
+      } else if (e.type === 'kill') {
+        progress = gainXp(progress, e.xp);
+        if (isBoss(e.kind)) bossDown = true;
+      } else if (e.type === 'pickup') {
+        if (e.kind === 'tonic') {
+          progress = { ...progress, tonics: progress.tonics + 1 };
+          message = 'İksir buldun.';
+        } else if (e.kind === 'relic') {
+          progress = { ...progress, relics: progress.relics + 1 };
+          const relics = relicCount(progress);
+          message =
+            relics >= FORM_RELICS
+              ? `Lanet Yadigârı ${relics}/${guardianCount}. Hükümdar formu açıldı: en güçlü lanetin gücünü kuşan!`
+              : `Lanet Yadigârı ${relics}/${guardianCount}. Tüm hasarın kalıcı olarak arttı.`;
+        } else {
+          progress = { ...progress, scrolls: progress.scrolls + SCROLL_VALUE[e.kind] };
+          message = { scroll: 'Parşömen buldun (+1).', rare: 'Nadir Parşömen buldun (+3)!', epic: 'Kadim Parşömen buldun (+6)!' }[e.kind];
+        }
+      } else if (e.type === 'heal') progress = { ...progress, tonics: progress.tonics - 1 };
+      else if (e.type === 'trapSprung')
+        message = e.trap.guardian
+          ? `${e.trap.name} uyandı. Toprak çevreni sardı: biriniz düşmeden buradan çıkış yok.`
+          : e.trap.spirit
+            ? `${e.trap.name} uyandı. Vahşi ruhu yenersen senin olur.`
+            : `Yuvanın kapakları açıldı! ${e.trap.name} içinden lanetler çıkıyor.`;
+      else if (e.type === 'trapCleared' && e.trap.spirit) continue;
+      else if (e.type === 'trapCleared') message = e.trap.guardian ? `${e.trap.name} yenildi. Yadigârını al.` : `${e.trap.name} temizlendi. Geride bir parşömen kaldı.`;
+      else if (e.type === 'tamed') {
+        if (!progress.tamed.includes(e.spirit)) progress = { ...progress, tamed: [...progress.tamed, e.spirit] };
+        message = `${getSpirit(e.spirit).name} evcilleştirildi! ${progress.hero === 'iris' ? 'Ruh Çarkından seçip çağırabilirsin.' : 'Onu yalnızca Çağırıcı çağırabilir.'}`;
+      } else if (e.type === 'challenge') message = `Vahşi ${getSpirit(e.spirit).name} karşına çıktı. Yenersen senin olur!`;
+      else if (e.type === 'veil') message = e.on ? 'Dokunulmaz Perde açıldı: hiçbir şey sana dokunamaz, ama öz enerjin tükeniyor.' : 'Dokunulmaz Perde kapandı.';
+      else if (e.type === 'mount') message = 'Gök Kanadı seni sırtına aldı: lanetlerin üstünden uçuyorsun.';
+      else if (e.type === 'form') message = e.crowned ? 'HÜKÜMDAR FORMU! Vuruşların iki kat güçlü, aldığın hasar yarıya indi.' : 'LANET FORMU! Bir süreliğine bir lanet gibi dövüşüyorsun: daha sert vurur, daha az hasar alırsın.';
+      else if (e.type === 'chill') message = 'Buz laneti sana dokundu: yavaşladın.';
+      else if (e.type === 'summon') message = 'Bir ruh hayvanı çağrına geldi.';
+      else if (e.type === 'domain') message = `Alan Açılımı: ${getHero(e.hero).domain.name}. ${getHero(e.hero).domain.text}`;
+      else if (e.type === 'bossRise') message = e.kind === 'malgrim' ? 'Malgrim tahtından kalktı. En güçlü lanet karşında!' : 'Büyük lanet uyandı. Yumruklarınla yere ser!';
+      else if (e.type === 'slamWarn') message = 'Yere vuracak! Kırmızı halkadan uzaklaş.';
+      else if (e.type === 'denied') message = `${e.skill === 'tonic' ? 'İksir' : e.skill === 'form' ? 'Hükümdar formu' : e.skill === 'signature' ? getHero(progress.hero).signature.name : getSkillInfo(e.skill).name}: ${e.reason}`;
+      else if (e.type === 'hurt') hurt = true;
+      else if (e.type === 'down') down = true;
+    }
+
+    for (const tree of ['fist', 'blade', 'power'] as const) {
+      const rank = rankOf(progress.mastery[tree]);
+      if (rank > rankOf(before.mastery[tree])) message = `${TREE_NAMES[tree]} ustalığı ${rank}. rütbeye ulaştı. Yeni yetenekler açılabilir.`;
+    }
+    if (progress.level > before.level) {
+      combat.hp = maxHpAt(progress.level);
+      message = `Seviye ${progress.level}! Daha sert vuruyor, daha çok dayanıyorsun. Lanetler de öyle.`;
+      playSfx('levelUp');
+    }
+    if (down) {
+      respawn();
+      resetCombat(combat, progress.level);
+      message = 'Lanetler seni alt etti. Köyün girişinde uyanıyorsun.';
+    }
+
+    set((s) => ({
+      progress,
+      hurtSeq: hurt ? s.hurtSeq + 1 : s.hurtSeq,
+      toast: message ? toast(message) : s.toast,
+    }));
+    if (bossDown && !down) get().winBattle();
+  },
+
+  learnSkill: (id) => {
+    const next = learn(get().progress, id);
+    if (next === get().progress) return;
+    playSfx('learn');
+    set({ progress: next, toast: toast(`${getSkillInfo(id).name} öğrenildi.`) });
+  },
+
+  setPanel: (open) => set({ panelOpen: open }),
+
+  swapStance: () => {
+    const stance = get().stance === 'fist' ? 'blade' : 'fist';
+    playSfx(stance === 'blade' ? 'slash' : 'swing');
+    set({ stance });
+  },
+
+  openChest: (id) => {
+    const { opened, progress } = get();
+    if (opened.includes(id)) return;
+    playSfx('chest');
+    // Chests hold better scrolls the further they are from the start.
+    const far = id.startsWith('chest-tower') || id === 'chest-east' || id === 'chest-west' || id === 'chest-north';
+    const gain = far ? SCROLL_VALUE.epic : SCROLL_VALUE.rare;
+    set({
+      opened: [...opened, id],
+      progress: { ...progress, scrolls: progress.scrolls + gain, tonics: progress.tonics + 1, cursed: true },
+      toast: toast(`Sandıktan ${far ? 'bir Kadim Parşömen (+6)' : 'bir Nadir Parşömen (+3)'} ve bir iksir çıktı.${progress.cursed ? '' : ' Sandığın mührü sana bulaştı: artık Lanet Formuna girebilirsin.'}`),
+    });
+  },
+
+  talkTo: (id) => {
+    const { talks, companion } = get();
+    const lines = npcLines[id] ?? [];
+    const count = talks[id] ?? 0;
+    const name = getHero(id).name;
+    playSfx('pickup');
+    // The first word is advice; after that they offer to come along.
+    if (count < lines.length - 1) {
+      set({ talks: { ...talks, [id]: count + 1 }, toast: toast(`${name}: "${lines[count]}"`) });
+    } else if (companion !== id) {
+      combat.allies = combat.allies.filter((a) => a.kind !== 'hunter');
+      combat.rev += 1;
+      set({ talks: { ...talks, [id]: count + 1 }, companion: id, toast: toast(`${name}: "${lines[lines.length - 1]}" — ${name.split(' ')[0]} artık seninle geliyor.`) });
+    } else {
+      combat.allies = combat.allies.filter((a) => a.kind !== 'hunter');
+      combat.rev += 1;
+      set({ companion: null, toast: toast(`${name} köyde kalıyor. İstersen yine çağır.`) });
+    }
+  },
+
+  setBinding: (action, code) => {
+    const bindings = rebind(get().bindings, action, code);
+    saveBindings(bindings);
+    set({ bindings });
+  },
+
+  toggleMute: () => {
+    const muted = !get().muted;
+    setMuted(muted);
+    set({ muted, toast: toast(muted ? 'Ses kapatıldı.' : 'Ses açıldı.') });
+  },
+
+  completeItem: (id) => {
+    const { stage, done } = get();
+    const quest = quests[stage];
+    if (!quest || done.includes(id)) return;
+    const next = [...done, id];
+    const finished = next.length === quest.objective.items.length;
+    const { verb, noun } = quest.objective;
+    playSfx('pickup');
+    set({
+      done: next,
+      toast: toast(
+        finished
+          ? `${quest.site.name} ortaya çıktı. Orada bir şey bekliyor.`
+          : `${noun} ${verb === 'collect' ? 'toplandı' : 'etkinleşti'} (${next.length}/${quest.objective.items.length})`,
+      ),
+    });
+  },
+
+  winBattle: () => {
+    const nextStage = get().stage + 1;
+    const next = quests[nextStage];
+    if (!next) return set({ mode: 'complete', panelOpen: false });
+    set({ stage: nextStage, done: [], toast: toast(`Bölüm ${nextStage + 1}: ${next.title}. ${next.brief}`) });
+  },
+
+  setHud: (hud) => set({ hud }),
+}));
