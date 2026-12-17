@@ -7,7 +7,7 @@ import { NPC_POOL, NPC_REACH, npcSpots, TEACHER } from '../../data/npcs';
 import { quests } from '../../data/quests';
 import { combat, fxQueue, memberName, pendingActions, player, useGameStore } from '../../store/gameStore';
 import { actionFor, keyLabel, type BindAction } from '../../world/bindings';
-import { FOES, isBoss, isElite, mountInReach, openTrap, spawnBoss, stepCombat, toggleMount, trapInReach, type CombatAction } from '../../world/combat';
+import { MOVE_ORDER, MOVES, FOES, isBoss, isElite, mountInReach, openTrap, spawnBoss, stepCombat, toggleMount, trapInReach, type CombatAction } from '../../world/combat';
 import {
   blockedBySurface,
   chestInReach,
@@ -42,6 +42,8 @@ const SKILL_KEYS: Partial<Record<BindAction, CombatAction>> = {
   flow: 'flow',
   domain: 'domain',
   signature: 'signature',
+  command: 'command',
+  nextMove: 'nextMove',
   form: 'form',
   tonic: 'tonic',
 };
@@ -324,6 +326,8 @@ export function PlayerController() {
         orb: combat.orb,
         mount: Math.ceil(combat.mount),
         riding: combat.riding,
+        move: combat.move,
+        moves: MOVE_ORDER.map((id) => ({ id, wait: Math.ceil(combat.moveIn[id]), able: combat.allies.some((a) => a.kind !== 'hunter' && MOVES[id].who.includes(a.kind)) })),
         topRank: ranks.length > 0 ? RANK_ORDER[Math.max(...ranks)]! : null,
         boss: elite
           ? {

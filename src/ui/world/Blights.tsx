@@ -8,7 +8,7 @@ import { getOrb } from '../../data/orbs';
 import { getSpirit, type SpiritKind } from '../../data/spirits';
 import { traps, type TrapDef } from '../../data/traps';
 import { combat, player, useGameStore } from '../../store/gameStore';
-import { ARENA_RADIUS, FOES, isBoss, SLAM_RADIUS, spiritGrowth, type Ally, type Drop, type Foe, type Pool, type Projectile } from '../../world/combat';
+import { ARENA_RADIUS, FOES, isBoss, SLAM_RADIUS, spiritGrowth, VORTEX_RADIUS, type Vortex, type Ally, type Drop, type Foe, type Pool, type Projectile } from '../../world/combat';
 import { Figure } from '../three/Figure';
 import { floorHeight, SCHOOL_PEAK } from '../../world/layout';
 import { villageHunters } from './PlayerController';
@@ -728,7 +728,7 @@ function SpiritMesh({ kind, at, ally, foe }: { kind: SpiritKind; at: { x: number
   const wingR = useRef<Mesh>(null);
   const reach = useRef<Mesh>(null);
   const tail = useRef<Mesh>(null);
-  const m = useRef({ x: at.x, z: at.z, yaw: 0, strikes: ally?.strikes ?? 0, act: 0 });
+  const m = useRef({ x: at.x, z: at.z, yaw: 0, strikes: ally?.strikes ?? 0, act: 0, y: 1.15 });
   const color = foe ? '#ff4a5a' : getSpirit(kind).color;
   const grow = useGameStore((st) => spiritGrowth(st.progress.level)) ** 0.6;
   const hover = HOVER[kind] ?? 0;
@@ -751,8 +751,12 @@ function SpiritMesh({ kind, at, ally, foe }: { kind: SpiritKind; at: { x: number
     const sunk = foe?.state === 'rise' ? -foe.timer * 2 : 0;
     // the mount stands on the ground until it is ridden, then flies just under the hunter
     const carried = kind === 'roc' && ally && combat.riding;
-    const perched = kind === 'roc' && ally && !combat.riding;
-    g.position.set(at.x, carried ? player.y - 0.5 : perched ? 0.9 : sunk + hover + (hover ? Math.sin(t * 2.5) * 0.25 : 0), at.z);
+    // with no blight about it comes down and stands on its own feet; otherwise it flies beside the hunter
+    const perched = kind === 'roc' && ally && !combat.riding && combat.foes.length === 0;
+    const want = carried ? player.y - 0.5 : perched ? 1.15 : sunk + hover + (hover ? Math.sin(t * 2.5) * 0.25 : 0);
+    // glide between ground and air instead of snapping
+    s.y = kind === 'roc' && ally && !carried ? s.y + (want - s.y) * Math.min(1, dt * 3) : want;
+    g.position.set(at.x, s.y, at.z);
     if (carried) s.yaw = player.yaw + Math.PI;
     if (ally) g.scale.setScalar(grow);
     g.rotation.y = s.yaw;
@@ -774,6 +778,21 @@ function SpiritMesh({ kind, at, ally, foe }: { kind: SpiritKind; at: { x: number
       <group scale={SPIRIT_SCALE[kind] ?? 1}>
         {(kind === 'hawk' || kind === 'roc') && (
           <>
+            {/* legs and talons, to stand on */}
+            {[-0.14, 0.14].map((x) => (
+              <group key={x} position={[x, -0.2, -0.05]}>
+                <mesh position={[0, -0.18, 0]}>
+                  <cylinderGeometry args={[0.025, 0.035, 0.36, 5]} />
+                  {light}
+                </mesh>
+                {[-0.5, 0, 0.5].map((a) => (
+                  <mesh key={a} position={[Math.sin(a) * 0.08, -0.37, 0.07]} rotation={[Math.PI / 2, 0, -a]}>
+                    <coneGeometry args={[0.02, 0.16, 4]} />
+                    {light}
+                  </mesh>
+                ))}
+              </group>
+            ))}
             <mesh scale={[0.5, 0.45, 1]}>
               <sphereGeometry args={[0.5, 10, 8]} />
               {skin}
@@ -911,6 +930,33 @@ function SpiritMesh({ kind, at, ally, foe }: { kind: SpiritKind; at: { x: number
 }
 
 /** Fire left burning on the ground by an orange orb. */
+/** A vortex opened by the flying spirits: stacked rings turning in the air, drawing blights in. */
+function VortexMesh({ vortex }: { vortex: Vortex }) {
+  const ref = useRef<Group>(null);
+  useFrame(({ clock }) => {
+    if (!ref.current) return;
+    ref.current.rotation.y = clock.elapsedTime * 7;
+    ref.current.scale.setScalar(Math.min(1, vortex.life * 2, (4.5 - vortex.life) * 4 + 0.2));
+  });
+  return (
+    <group position={[vortex.x, 0, vortex.z]}>
+      <group ref={ref}>
+        {[0, 1, 2, 3, 4, 5].map((i) => (
+          <mesh key={i} position={[Math.sin(i * 1.3) * 0.3, 0.5 + i * 1.1, Math.cos(i * 1.3) * 0.3]} rotation={[Math.PI / 2 + 0.12 * (i % 2 ? 1 : -1), 0, 0]}>
+            <torusGeometry args={[0.8 + i * 0.55, 0.09, 6, 22, Math.PI * 1.6]} />
+            <meshBasicMaterial color={i % 2 ? '#cfe8ff' : '#7fc4ff'} transparent opacity={0.75} toneMapped={false} />
+          </mesh>
+        ))}
+      </group>
+      <mesh position={[0, 0.06, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <ringGeometry args={[VORTEX_RADIUS - 0.25, VORTEX_RADIUS, 48]} />
+        <meshBasicMaterial color="#7fc4ff" transparent opacity={0.35} toneMapped={false} />
+      </mesh>
+      <pointLight position={[0, 3, 0]} color="#9fd4ff" intensity={25} distance={16} />
+    </group>
+  );
+}
+
 function PoolMesh({ pool }: { pool: Pool }) {
   const ref = useRef<Mesh>(null);
   useFrame(({ clock }) => {
@@ -1564,7 +1610,7 @@ function PackMesh({ kind, at, ally, foe }: { kind: SpiritKind; at: { x: number; 
   );
 }
 
-const BODIED = ['ren', 'victor', 'mira'];
+const BODIED = ['ren', 'victor', 'mira', 'kael', 'iris', 'ashe'];
 
 /** A member of the team: a fellow hunter, or a great blight talked round, walking beside the player. */
 function CompanionMesh({ ally }: { ally: Ally }) {
@@ -1679,6 +1725,9 @@ export function Blights() {
           <SpiritMesh key={ally.id} kind={ally.kind} at={ally} ally={ally} />
         ),
       )}
+      {combat.vortices.map((v) => (
+        <VortexMesh key={v.id} vortex={v} />
+      ))}
       {combat.pools.map((pool) => (
         <PoolMesh key={pool.id} pool={pool} />
       ))}

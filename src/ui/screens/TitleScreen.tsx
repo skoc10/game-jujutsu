@@ -43,7 +43,7 @@ export function TitleScreen({ variant, onBegin }: TitleScreenProps) {
 
       {!complete && (
         <p className="text-[11px] uppercase tracking-widest text-mist">
-          Fare: bakış ve saldırı · WASD: yürü · Q: yumruk/kılıç · G: alan açılımı · T: yetenek sayfası
+          Fare: bakış ve saldırı · WASD: yürü · Tab: yumruk/kılıç · Q: ruha hareket yaptır · G: alan açılımı · T: yetenek sayfası
         </p>
       )}
     </div>

@@ -113,7 +113,7 @@ function TreeTab({ treeId }: { treeId: MasteryTree }) {
 const KEY_GROUPS: { title: string; actions: BindAction[] }[] = [
   { title: 'Hareket', actions: ['forward', 'back', 'left', 'right', 'sprint', 'jump'] },
   { title: 'Dövüş', actions: ['swap', 'guard', 'skill1', 'skill2', 'tonic'] },
-  { title: 'Teknikler', actions: ['skill3', 'skill4', 'skill5', 'signature', 'wheel', 'veil', 'flow', 'domain', 'form'] },
+  { title: 'Teknikler', actions: ['skill3', 'skill4', 'skill5', 'signature', 'command', 'nextMove', 'wheel', 'veil', 'flow', 'domain', 'form'] },
   { title: 'Diğer', actions: ['interact', 'panel', 'map', 'mute'] },
 ];
 

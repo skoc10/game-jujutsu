@@ -8,7 +8,7 @@ import { guardianCount } from '../../data/traps';
 import { getOrb, orbs, type OrbKind } from '../../data/orbs';
 import { spirits, type SpiritKind } from '../../data/spirits';
 import { combat, fxQueue, player } from '../../store/gameStore';
-import { challengeSpirit, FORM_RELICS, MOUNT_TIME } from '../../world/combat';
+import { challengeSpirit, FORM_RELICS, MOUNT_TIME, MOVES } from '../../world/combat';
 import { relicCount } from '../../world/progress';
 import { getSkillInfo, hasSkill, MAX_ESSENCE, maxHpAt, skillLevel, xpToNext } from '../../world/progress';
 import { objectiveText } from '../../world/quest';
@@ -217,6 +217,29 @@ export function WorldHud() {
             <div className={`h-full transition-[width] duration-150 ${hud.mount <= 4 ? 'bg-rose-400' : 'bg-amber-300'}`} style={{ width: `${(hud.mount / MOUNT_TIME) * 100}%` }} />
           </div>
           <p className="mt-0.5 text-center text-[10px] uppercase tracking-[0.25em] text-amber-200">Kanat Gücü {hud.mount} sn</p>
+        </div>
+      )}
+      {hud.moves.some((m) => m.able) && (
+        <div className="absolute right-4 top-1/2 flex w-44 -translate-y-1/2 flex-col gap-1.5" data-testid="moves">
+          <p className="text-right text-[10px] uppercase tracking-[0.25em] text-violet-200">
+            Ruh hareketleri · {keyLabel(bindings.nextMove)} seç · {keyLabel(bindings.command)} kullan
+          </p>
+          {hud.moves.map((m) => {
+            const chosen = m.id === hud.move;
+            return (
+              <div
+                key={m.id}
+                className={`flex items-center justify-between rounded-lg px-3 py-2 text-sm ring-1 ${chosen ? 'bg-violet-500/40 ring-violet-200' : 'bg-ink-900/75 ring-white/15'} ${m.able ? '' : 'opacity-40'}`}
+                data-testid={`move-${m.id}`}
+              >
+                <span className="font-display font-bold tracking-wide">
+                  {chosen ? '▶ ' : ''}
+                  {MOVES[m.id].name}
+                </span>
+                <span className={`text-xs ${m.wait > 0 ? 'text-rose-300' : 'text-emerald-300'}`}>{!m.able ? 'ruh yok' : m.wait > 0 ? `${m.wait} sn` : 'hazır'}</span>
+              </div>
+            );
+          })}
         </div>
       )}
       <Wheel />

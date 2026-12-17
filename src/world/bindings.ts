@@ -20,6 +20,8 @@ export type BindAction =
   | 'guard'
   | 'wheel'
   | 'map'
+  | 'command'
+  | 'nextMove'
   | 'veil'
   | 'tonic'
   | 'interact'
@@ -34,7 +36,7 @@ export const DEFAULT_BINDINGS: Bindings = {
   left: 'KeyA',
   right: 'KeyD',
   sprint: 'ShiftLeft',
-  swap: 'KeyQ',
+  swap: 'Tab',
   skill1: 'Digit1',
   skill2: 'Digit2',
   skill3: 'Digit3',
@@ -48,6 +50,8 @@ export const DEFAULT_BINDINGS: Bindings = {
   guard: 'KeyF',
   wheel: 'KeyR',
   map: 'KeyB',
+  command: 'KeyQ',
+  nextMove: 'KeyY',
   veil: 'KeyZ',
   tonic: 'KeyH',
   interact: 'KeyE',
@@ -75,6 +79,8 @@ export const BIND_LABELS: Record<BindAction, string> = {
   guard: 'Koru (basılı tut)',
   wheel: 'Ruh / Top çarkı',
   map: 'Büyük harita',
+  command: 'Ruha seçili hareketi yaptır',
+  nextMove: 'Ruh hareketini değiştir',
   veil: 'Dokunulmaz Perde',
   tonic: 'İksir iç',
   interact: 'Etkileşim',
@@ -116,7 +122,7 @@ export function actionFor(bindings: Bindings, code: string): BindAction | undefi
   return (Object.keys(bindings) as BindAction[]).find((action) => bindings[action] === normal);
 }
 
-const STORAGE_KEY = 'seal-hunters-keys-v5';
+const STORAGE_KEY = 'seal-hunters-keys-v6';
 
 export function loadBindings(): Bindings {
   try {

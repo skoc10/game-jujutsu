@@ -89,7 +89,31 @@ export function foeStats(kind: FoeKind, level: number) {
 }
 
 export type ActiveSkill = 'punch' | 'kick' | 'slash' | 'shock' | 'barrage' | 'bladeThrow' | 'undertow' | 'burst' | 'collapse' | 'flow' | 'domain' | 'signature' | 'lunge' | 'storm' | 'veil';
-export type CombatAction = ActiveSkill | 'tonic' | 'form';
+export type CombatAction = ActiveSkill | 'tonic' | 'form' | 'command' | 'nextMove';
+
+/** Orders the hunter can give the spirits that are out. Each has its own wait. */
+export type SpiritMove = 'spin' | 'vortex' | 'volley';
+export const MOVES: Record<SpiritMove, { name: string; text: string; cooldown: number; who: SpiritKind[] }> = {
+  spin: { name: 'Dönen Kesik', text: 'Dört ayaklı ruhlar olduğu yerde döner, çevresindeki her laneti biçer.', cooldown: 8, who: ['stag', 'wolf', 'bear', 'elephant', 'frog', 'serpent'] },
+  vortex: { name: 'Girdap', text: 'Uçan ruhlar havada bir girdap açar; lanetleri içine çeker ve öğütür.', cooldown: 14, who: ['hawk', 'roc', 'koi'] },
+  volley: { name: 'Hava Topu', text: 'Uçan ruhlar görebildiği her lanete birer hava topu atar.', cooldown: 6, who: ['hawk', 'roc'] },
+};
+export const MOVE_ORDER: SpiritMove[] = ['spin', 'vortex', 'volley'];
+const SPIN_RADIUS = 4.5;
+const SPIN_DAMAGE = 90;
+export const VORTEX_RADIUS = 9;
+const VORTEX_TIME = 4.5;
+const VORTEX_DAMAGE = 45;
+const VOLLEY_DAMAGE = 60;
+
+export interface Vortex {
+  id: number;
+  x: number;
+  z: number;
+  life: number;
+  /** Seconds until it next grinds what it holds. */
+  tick: number;
+}
 
 interface AttackSpec {
   tree: MasteryTree;
@@ -339,6 +363,10 @@ export interface CombatState {
   /** The hunter is on the mount's back, in the air. */
   riding: boolean;
   pools: Pool[];
+  vortices: Vortex[];
+  /** The order Q gives, and the seconds until each order can be given again. */
+  move: SpiritMove;
+  moveIn: Record<SpiritMove, number>;
   traps: Record<string, TrapState>;
   cooldowns: Record<ActiveSkill, number>;
   /** Seconds of the open domain left, where it was opened, and whose it is. */
@@ -374,6 +402,9 @@ export type CombatEvent =
   | { type: 'slamWarn'; x: number; z: number; radius: number; time: number }
   | { type: 'bossRise'; kind: BossKind }
   | { type: 'bolt'; x: number; z: number }
+  | { type: 'spin'; x: number; z: number; radius: number }
+  | { type: 'vortex'; x: number; z: number }
+  | { type: 'move'; move: SpiritMove }
   | { type: 'arena'; x: number; z: number; radius: number }
   | { type: 'summon'; x: number; z: number }
   | { type: 'freeze'; x: number; z: number; radius: number }
@@ -416,6 +447,9 @@ export function createCombat(level = 1, seed = 7): CombatState {
     mount: MOUNT_TIME,
     riding: false,
     pools: [],
+    vortices: [],
+    move: 'spin',
+    moveIn: { spin: 0, vortex: 0, volley: 0 },
     traps: Object.fromEntries(traps.map((t) => [t.id, { state: 'armed', rearm: 0 } satisfies TrapState])),
     cooldowns: { punch: 0, kick: 0, slash: 0, shock: 0, barrage: 0, bladeThrow: 0, undertow: 0, burst: 0, collapse: 0, flow: 0, domain: 0, signature: 0, lunge: 0, storm: 0, veil: 0 },
     domain: 0,
@@ -593,6 +627,50 @@ function perform(state: CombatState, progress: Progress, pose: PlayerPose, actio
     const amount = Math.min(maxHp - state.hp, Math.round(maxHp * TONIC_HEAL));
     state.hp += amount;
     return void events.push({ type: 'heal', amount });
+  }
+
+  if (action === 'nextMove') {
+    state.move = MOVE_ORDER[(MOVE_ORDER.indexOf(state.move) + 1) % MOVE_ORDER.length]!;
+    return void events.push({ type: 'move', move: state.move });
+  }
+
+  if (action === 'command') {
+    const move = MOVES[state.move];
+    const doers = state.allies.filter((a) => a.kind !== 'hunter' && move.who.includes(a.kind));
+    if (doers.length === 0) return void events.push({ type: 'denied', skill: action, reason: `${move.name} için uygun bir ruh çağırmalısın` });
+    if (state.moveIn[state.move] > 0) return void events.push({ type: 'denied', skill: action, reason: `${move.name} hazır değil` });
+    state.moveIn[state.move] = move.cooldown;
+    const spec = { tree: 'power', damage: 0, cooldown: 0, cost: 0, mastery: 1 } as const;
+    const scale = damageScale(progress, 'power') * spiritGrowth(progress.level);
+    const live = state.foes.filter((foe) => foe.hp > 0 && foe.state !== 'rise');
+    if (state.move === 'spin') {
+      for (const ally of doers) {
+        ally.strikes += 1;
+        events.push({ type: 'spin', x: ally.x, z: ally.z, radius: SPIN_RADIUS }, { type: 'blast', x: ally.x, z: ally.z, radius: SPIN_RADIUS });
+        for (const foe of live) {
+          if (distance(foe, ally) > SPIN_RADIUS + FOES[foe.kind].radius) continue;
+          shove(foe, ally, 7, 0.5);
+          damageFoe(state, foe, SPIN_DAMAGE * scale, false, spec, events);
+        }
+      }
+    } else if (state.move === 'vortex') {
+      // opens over the nearest blight, or a little way ahead when there is none
+      const near = live.filter((foe) => distance(foe, pose) <= 24).sort((a, b) => distance(a, pose) - distance(b, pose))[0];
+      const at = near ? { x: near.x, z: near.z } : { x: pose.x - Math.sin(pose.yaw) * 8, z: pose.z - Math.cos(pose.yaw) * 8 };
+      state.vortices.push({ id: state.nextId++, ...at, life: VORTEX_TIME, tick: 0.5 });
+      events.push({ type: 'vortex', ...at });
+    } else {
+      for (const ally of doers) {
+        ally.strikes += 1;
+        for (const foe of live) {
+          if (distance(foe, ally) > 20) continue;
+          events.push({ type: 'bolt', x: foe.x, z: foe.z });
+          shove(foe, ally, 6, 0.3);
+          damageFoe(state, foe, VOLLEY_DAMAGE * scale, false, spec, events);
+        }
+      }
+    }
+    return;
   }
 
   if (action === 'form') {
@@ -1211,7 +1289,8 @@ const ALLY: Record<Ally['kind'], { speed: number; reach: number; every: number; 
   serpent: { speed: 6.5, reach: 2, every: 2.4, damage: 34 },
   bear: { speed: 5.5, reach: 2.1, every: 1.4, damage: 95 },
   koi: { speed: 7, reach: 0, every: 1, damage: 0 },
-  roc: { speed: 0, reach: 0, every: 1, damage: 0 },
+  // Gök Kanadı flies beside the hunter and throws balls of air at whatever comes near
+  roc: { speed: 11, reach: 14, every: 1.4, damage: 34 },
 };
 const KOI_HEAL = 5;
 
@@ -1219,27 +1298,28 @@ const KOI_HEAL = 5;
 function stepAllies(state: CombatState, progress: Progress, pose: PlayerPose, dt: number, events: CombatEvent[]): void {
   for (const ally of state.allies) {
     const kit = ALLY[ally.kind];
-    if (ally.kind === 'roc') {
-      // carries the hunter while ridden; otherwise waits where it landed, and only then does its time run
-      if (state.riding) Object.assign(ally, { x: pose.x, z: pose.z });
-      else ally.life -= dt;
-      continue;
-    }
-    ally.life -= dt;
+    // the mount carries the hunter while ridden, and its time only runs when it is not
+    const carried = ally.kind === 'roc' && state.riding;
+    // it never leaves the hunter's side: it guards from where it is
+    const stays = ally.kind === 'roc';
+    if (!carried) ally.life -= dt;
     ally.cooldown = Math.max(0, ally.cooldown - dt);
     const target =
       ally.kind === 'koi'
         ? undefined
         : state.foes.filter((foe) => foe.hp > 0 && foe.state !== 'rise' && distance(foe, pose) <= 24).sort((a, b) => distance(a, ally) - distance(b, ally))[0];
-    const goal = target ?? { x: pose.x + Math.cos(ally.id * 1.7) * 3, z: pose.z + Math.sin(ally.id * 1.7) * 3 };
+    const goal = (stays ? undefined : target) ?? { x: pose.x + Math.cos(ally.id * 1.7) * 3, z: pose.z + Math.sin(ally.id * 1.7) * 3 };
     const gap = distance(ally, goal);
-    const reach = target ? kit.reach + FOES[target.kind].radius : 0.6;
+    const reach = target && !stays ? kit.reach + FOES[target.kind].radius : 0.6;
+    const inReach = !!target && distance(ally, target) <= kit.reach + FOES[target.kind].radius;
     if (ally.kind === 'koi' && state.hp > 0) state.hp = Math.min(maxHpAt(progress.level), state.hp + KOI_HEAL * spiritGrowth(progress.level) * dt);
-    if (gap > reach) {
+    if (carried) Object.assign(ally, { x: pose.x, z: pose.z });
+    else if (gap > reach) {
       const step = Math.min(gap - reach, kit.speed * dt) / gap;
       ally.x += (goal.x - ally.x) * step;
       ally.z += (goal.z - ally.z) * step;
-    } else if (target && ally.cooldown === 0) {
+    }
+    if (target && inReach && ally.cooldown === 0 && (stays || gap <= reach)) {
       ally.cooldown = kit.every;
       ally.strikes += 1;
       const spec = { tree: 'power', damage: kit.damage, cooldown: 0, cost: 0, mastery: ally.kind === 'hunter' ? 0 : 1 } as const;
@@ -1255,6 +1335,9 @@ function stepAllies(state: CombatState, progress: Progress, pose: PlayerPose, dt
         shove(target, ally, 0, 2.4);
       } else if (ally.kind === 'bear') {
         shove(target, ally, 10, 0.8);
+      } else if (ally.kind === 'roc') {
+        events.push({ type: 'bolt', x: target.x, z: target.z });
+        shove(target, ally, 6, 0.3);
       } else if (ally.kind === 'elephant') {
         // a jet of water from far away throws the blight back
         events.push({ type: 'bolt', x: target.x, z: target.z });
@@ -1279,7 +1362,8 @@ export function stepCombat(
   dt: number,
 ): CombatEvent[] {
   const events: CombatEvent[] = [];
-  const before = state.foes.length + state.drops.length + state.projectiles.length + state.allies.length + state.nextId;
+  const before = state.foes.length + state.drops.length + state.projectiles.length + state.allies.length + state.nextId + state.vortices.length;
+  for (const m of MOVE_ORDER) state.moveIn[m] = Math.max(0, state.moveIn[m] - dt);
 
   for (const key of Object.keys(state.cooldowns) as ActiveSkill[]) state.cooldowns[key] = Math.max(0, state.cooldowns[key] - dt);
   state.comboTimer = Math.max(0, state.comboTimer - dt);
@@ -1346,6 +1430,24 @@ export function stepCombat(
   }
 
   stepProjectiles(state, progress, pose, dt, events);
+  // a vortex drags blights to its eye and grinds whatever is caught there
+  for (const v of state.vortices) {
+    v.life -= dt;
+    v.tick -= dt;
+    const bite = v.tick <= 0;
+    if (bite) v.tick = 0.5;
+    for (const foe of state.foes) {
+      const gap = distance(foe, v);
+      if (foe.hp <= 0 || foe.state === 'rise' || gap > VORTEX_RADIUS) continue;
+      const pull = (isElite(foe.kind) ? 2 : 7) * dt;
+      if (gap > 0.6) {
+        foe.x += ((v.x - foe.x) / gap) * Math.min(pull, gap);
+        foe.z += ((v.z - foe.z) / gap) * Math.min(pull, gap);
+      }
+      if (bite && gap <= 3.5) damageFoe(state, foe, VORTEX_DAMAGE * damageScale(progress, 'power') * spiritGrowth(progress.level) * 0.5, false, { tree: 'power', damage: 0, cooldown: 0, cost: 0, mastery: 0 }, events);
+    }
+  }
+  state.vortices = state.vortices.filter((v) => v.life > 0);
   // pools of fire left by orange orbs
   for (const pool of state.pools) {
     pool.life -= dt;
@@ -1414,6 +1516,6 @@ export function stepCombat(
   if (state.hp > 0) state.hp = Math.min(maxHp, state.hp + (state.foes.length === 0 ? HP_REGEN : hero.combatRegen) * dt);
   if (state.hp <= 0) events.push({ type: 'down' });
 
-  if (before !== state.foes.length + state.drops.length + state.projectiles.length + state.allies.length + state.nextId) state.rev += 1;
+  if (before !== state.foes.length + state.drops.length + state.projectiles.length + state.allies.length + state.nextId + state.vortices.length) state.rev += 1;
   return events;
 }

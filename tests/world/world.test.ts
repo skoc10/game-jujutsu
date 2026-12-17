@@ -222,7 +222,7 @@ describe('key layout', () => {
   it('rebinds a key, swapping with whatever used it before', () => {
     const next = rebind(DEFAULT_BINDINGS, 'flow', 'KeyQ');
     expect(next.flow).toBe('KeyQ');
-    expect(next.swap).toBe('KeyV');
+    expect(next.command).toBe('KeyV');
     expect(new Set(Object.values(next)).size).toBe(Object.keys(next).length);
     expect(rebind(DEFAULT_BINDINGS, 'flow', 'Escape')).toBe(DEFAULT_BINDINGS);
   });

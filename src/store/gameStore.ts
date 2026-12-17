@@ -9,7 +9,7 @@ import { guardianCount } from '../data/traps';
 import { realms } from '../data/realms';
 import { getSpirit } from '../data/spirits';
 import { relicCount } from '../world/progress';
-import { createCombat, FORM_RELICS, isBoss, resetCombat, SCROLL_VALUE, type CombatAction, type CombatEvent } from '../world/combat';
+import { createCombat, FORM_RELICS, isBoss, resetCombat, SCROLL_VALUE, type CombatAction, type CombatEvent, type SpiritMove, MOVES } from '../world/combat';
 import { START } from '../world/layout';
 import {
   createProgress,
@@ -70,6 +70,9 @@ export interface HudInfo {
   orb: string | null;
   mount: number;
   riding: boolean;
+  /** The spirit order Q gives, and the state of each order. */
+  move: SpiritMove;
+  moves: { id: SpiritMove; wait: number; able: boolean }[];
   /** Highest grade among the blights nearby. */
   topRank: string | null;
   /** Seconds left per skill; only skills on cooldown are listed. */
@@ -148,7 +151,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   mode: 'title',
   stage: 0,
   done: [],
-  hud: { distance: 0, bearing: 0, label: '', prompt: null, hp: maxHpAt(1), essence: 0, foes: 0, combo: 0, flow: 0, domain: 0, boss: null, form: 0, formIn: 0, slowed: false, veil: false, guarding: false, orb: null, mount: 0, riding: false, topRank: null, cooldowns: {} },
+  hud: { distance: 0, bearing: 0, label: '', prompt: null, hp: maxHpAt(1), essence: 0, foes: 0, combo: 0, flow: 0, domain: 0, boss: null, form: 0, formIn: 0, slowed: false, veil: false, guarding: false, orb: null, mount: 0, riding: false, move: 'spin', moves: [], topRank: null, cooldowns: {} },
   toast: null,
   progress: createProgress(),
   stance: 'fist',
@@ -259,7 +262,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
       else if (e.type === 'domain') message = `Alan Açılımı: ${getHero(e.hero).domain.name}. ${getHero(e.hero).domain.text}`;
       else if (e.type === 'bossRise') message = e.kind === 'malgrim' ? 'Malgrim tahtından kalktı. En güçlü lanet karşında!' : 'Büyük lanet uyandı. Yumruklarınla yere ser!';
       else if (e.type === 'slamWarn') message = 'Yere vuracak! Kırmızı halkadan uzaklaş.';
-      else if (e.type === 'denied') message = `${e.skill === 'tonic' ? 'İksir' : e.skill === 'form' ? 'Hükümdar formu' : e.skill === 'signature' ? getHero(progress.hero).signature.name : getSkillInfo(e.skill).name}: ${e.reason}`;
+      else if (e.type === 'move') message = `Ruh hareketi: ${MOVES[e.move].name}. ${MOVES[e.move].text}`;
+      else if (e.type === 'denied') message = e.skill === 'command' || e.skill === 'nextMove' ? e.reason : `${e.skill === 'tonic' ? 'İksir' : e.skill === 'form' ? 'Hükümdar formu' : e.skill === 'signature' ? getHero(progress.hero).signature.name : getSkillInfo(e.skill).name}: ${e.reason}`;
       else if (e.type === 'hurt') hurt = true;
       else if (e.type === 'down') down = true;
     }

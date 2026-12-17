@@ -25,12 +25,19 @@ interface HumanLook {
   trim: string;
   hairStyle: 'spiky' | 'crop' | 'long';
   extra?: 'blade' | 'spirit';
+  /** A cloth tied over the eyes. */
+  band?: string;
 }
 
 const humans: Record<UnitDefId, HumanLook> = {
   ren: { skin: '#e9c9a8', hair: '#3a418a', outfit: '#3a4488', dark: '#232a5c', trim: '#ff5d73', hairStyle: 'spiky' },
   victor: { skin: '#8a5a3c', hair: '#e3e7ee', outfit: '#6a7088', dark: '#3d4254', trim: '#e8c15a', hairStyle: 'crop', extra: 'blade' },
   mira: { skin: '#f0d5bd', hair: '#2f8a94', outfit: '#4a4f9a', dark: '#2c3068', trim: '#4fd1c5', hairStyle: 'long', extra: 'spirit' },
+  kael: { skin: '#d9b08c', hair: '#1c1c22', outfit: '#2a2d36', dark: '#16181e', trim: '#4fc3ff', hairStyle: 'crop' },
+  // Soren Vale, the summoner: pale, dark violet, a spirit at his shoulder
+  iris: { skin: '#ead9cf', hair: '#2a2440', outfit: '#3a2f5c', dark: '#1f1936', trim: '#b58cff', hairStyle: 'spiky', extra: 'spirit' },
+  // Ashe Corvin, the blind master: white hair, a dark cloth over the eyes
+  ashe: { skin: '#e6cdb8', hair: '#f1f1f4', outfit: '#1d2130', dark: '#10121c', trim: '#ffd76a', hairStyle: 'spiky', band: '#0e0f16' },
   // Hoca Thorne: grey, in a black coat
   teacher: { skin: '#c9a688', hair: '#a4a8b0', outfit: '#22242c', dark: '#121318', trim: '#b03a2e', hairStyle: 'crop' },
 };
@@ -153,6 +160,13 @@ function Human({ look, pose }: { look: HumanLook; pose: RefObject<Pose> }) {
               </mesh>
             </group>
           ))}
+
+          {look.band && (
+            <mesh position={[0, 0.03, 0]} rotation={[Math.PI / 2, 0, 0]}>
+              <cylinderGeometry args={[0.238, 0.238, 0.09, 20, 1, true]} />
+              <meshStandardMaterial color={look.band} roughness={0.9} side={2} />
+            </mesh>
+          )}
 
           {look.hairStyle === 'spiky' && (
             <group position={[0, 0.08, -0.02]}>

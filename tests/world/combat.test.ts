@@ -819,6 +819,55 @@ describe('guard, veil, orbs and spirits', () => {
     expect(state.riding).toBe(false);
   });
 
+  it('the mount flies beside the hunter and shoots at what comes near', () => {
+    const state = createCombat();
+    const soren = { ...createProgress('iris'), tamed: ['stag', 'roc'] as Progress['tamed'] };
+    state.essence = 100;
+    state.spirit = 'roc';
+    run(state, soren, FIELD, DT, ['signature']);
+    const target = foe(state, ahead(10), 'imp', 5000);
+    const events = run(state, soren, FIELD, 3);
+    expect(target.hp).toBeLessThan(5000);
+    expect(events).toContainEqual(expect.objectContaining({ type: 'bolt' }));
+    // it stays at the hunter's side instead of chasing
+    const roc = state.allies.find((a) => a.kind === 'roc')!;
+    expect(Math.hypot(roc.x - FIELD.x, roc.z - FIELD.z)).toBeLessThan(4);
+  });
+
+  it('spirits out can be ordered: four-legged ones spin, flyers open a vortex', () => {
+    const state = createCombat();
+    const soren = { ...createProgress('iris'), tamed: ['stag', 'hawk'] as Progress['tamed'] };
+    // nothing to order yet
+    expect(run(state, soren, FIELD, DT, ['command'])).toContainEqual(expect.objectContaining({ type: 'denied' }));
+    state.essence = 100;
+    run(state, soren, FIELD, DT, ['signature']);
+    const stag = state.allies[0]!;
+    const near = foe(state, { x: stag.x + 2, z: stag.z }, 'imp', 5000);
+    const far = foe(state, { x: stag.x + 12, z: stag.z }, 'imp', 5000);
+    expect(run(state, soren, FIELD, DT, ['command'])).toContainEqual(expect.objectContaining({ type: 'spin' }));
+    expect(near.hp).toBeLessThan(5000);
+    expect(far.hp).toBe(5000);
+    // each order waits before it can be given again
+    expect(run(state, soren, FIELD, DT, ['command'])).toContainEqual(expect.objectContaining({ type: 'denied' }));
+    // the next order needs a flyer
+    expect(run(state, soren, FIELD, DT, ['nextMove'])).toContainEqual({ type: 'move', move: 'vortex' });
+    expect(run(state, soren, FIELD, DT, ['command'])).toContainEqual(expect.objectContaining({ type: 'denied' }));
+    state.spirit = 'hawk';
+    state.essence = 100;
+    state.cooldowns.signature = 0;
+    state.allies = [];
+    run(state, soren, FIELD, DT, ['signature']);
+    state.foes = [];
+    const pulled = foe(state, ahead(12), 'imp', 5000);
+    const start = { x: pulled.x + 6, z: pulled.z };
+    const outer = foe(state, start, 'imp', 5000);
+    expect(run(state, soren, FIELD, DT, ['command'])).toContainEqual(expect.objectContaining({ type: 'vortex' }));
+    run(state, soren, FIELD, 2);
+    expect(Math.hypot(outer.x - pulled.x, outer.z - pulled.z)).toBeLessThan(3);
+    run(state, soren, FIELD, 4);
+    expect(state.vortices).toHaveLength(0);
+  });
+
   it('spirits grow with the hunter: more of them, and stronger', () => {
     expect(maxSpirits(1)).toBe(4);
     expect(maxSpirits(10)).toBe(6);
