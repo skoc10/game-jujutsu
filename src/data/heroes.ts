@@ -126,7 +126,7 @@ export const heroes: HeroDef[] = [
     essenceRegen: 1,
     combatRegen: 0,
     familiar: true,
-    signature: { name: 'Ruh Çağır', text: 'Çarkta seçili ruhu çağırır; yanında dövüşür. Aynı anda en çok üç tane.' },
+    signature: { name: 'Ruh Çağır', text: 'Çarkta seçili ruhu çağırır; yanında dövüşür. Seviyen arttıkça ruhların büyür, güçlenir ve sayıları artar.' },
     domain: { name: 'Sönmez Gece', text: 'Binlerce kıvılcımla dolu bir gece. Ruh yoldaşın içerideki her lanete aynı anda, çok daha sık ateş eder.', color: '#160a2a', glow: '#b48cff' },
   },
   {

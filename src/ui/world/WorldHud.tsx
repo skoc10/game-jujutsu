@@ -8,7 +8,7 @@ import { guardianCount } from '../../data/traps';
 import { getOrb, orbs, type OrbKind } from '../../data/orbs';
 import { spirits, type SpiritKind } from '../../data/spirits';
 import { combat, fxQueue, player } from '../../store/gameStore';
-import { challengeSpirit, FORM_RELICS } from '../../world/combat';
+import { challengeSpirit, FORM_RELICS, MOUNT_TIME } from '../../world/combat';
 import { relicCount } from '../../world/progress';
 import { getSkillInfo, hasSkill, MAX_ESSENCE, maxHpAt, skillLevel, xpToNext } from '../../world/progress';
 import { objectiveText } from '../../world/quest';
@@ -204,12 +204,20 @@ export function WorldHud() {
       {hud.form > 0 && <div className="pointer-events-none absolute inset-0 ring-[10px] ring-inset ring-rose-600/40" />}
       {hud.slowed && <div className="pointer-events-none absolute inset-0 ring-[14px] ring-inset ring-sky-300/40" data-testid="slowed" />}
 
-      {(hud.veil || hud.guarding || hud.mount > 0 || hud.orb) && (
+      {(hud.veil || hud.guarding || hud.riding || hud.orb) && (
         <p className="absolute left-1/2 top-32 -translate-x-1/2 rounded-full bg-ink-900/85 px-4 py-1 text-xs uppercase tracking-widest text-sky-200 ring-1 ring-sky-300/50" data-testid="state">
-          {[hud.veil && 'Dokunulmaz Perde', hud.guarding && 'Koruma', hud.mount > 0 && `Gök Kanadı ${hud.mount} sn`, hud.orb && `Elde: ${getOrb(hud.orb as OrbKind).name} · sol tık ile fırlat`].filter(Boolean).join(' · ')}
+          {[hud.veil && 'Dokunulmaz Perde', hud.guarding && 'Koruma', hud.riding && 'Gök Kanadı', hud.orb && `Elde: ${getOrb(hud.orb as OrbKind).name} · sol tık ile fırlat`].filter(Boolean).join(' · ')}
         </p>
       )}
       {hud.veil && <div className="pointer-events-none absolute inset-0 ring-[8px] ring-inset ring-sky-200/30" />}
+      {hud.riding && (
+        <div className="absolute left-1/2 top-40 w-56 -translate-x-1/2" data-testid="wing">
+          <div className="h-2.5 overflow-hidden rounded-full bg-black/60 ring-1 ring-amber-300/50">
+            <div className={`h-full transition-[width] duration-150 ${hud.mount <= 4 ? 'bg-rose-400' : 'bg-amber-300'}`} style={{ width: `${(hud.mount / MOUNT_TIME) * 100}%` }} />
+          </div>
+          <p className="mt-0.5 text-center text-[10px] uppercase tracking-[0.25em] text-amber-200">Kanat Gücü {hud.mount} sn</p>
+        </div>
+      )}
       <Wheel />
 
       {/* crosshair */}

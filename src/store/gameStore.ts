@@ -67,6 +67,7 @@ export interface HudInfo {
   guarding: boolean;
   orb: string | null;
   mount: number;
+  riding: boolean;
   /** Highest grade among the blights nearby. */
   topRank: string | null;
   /** Seconds left per skill; only skills on cooldown are listed. */
@@ -126,7 +127,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   mode: 'title',
   stage: 0,
   done: [],
-  hud: { distance: 0, bearing: 0, label: '', prompt: null, hp: maxHpAt(1), essence: 0, foes: 0, combo: 0, flow: 0, domain: 0, boss: null, form: 0, formIn: 0, slowed: false, veil: false, guarding: false, orb: null, mount: 0, topRank: null, cooldowns: {} },
+  hud: { distance: 0, bearing: 0, label: '', prompt: null, hp: maxHpAt(1), essence: 0, foes: 0, combo: 0, flow: 0, domain: 0, boss: null, form: 0, formIn: 0, slowed: false, veil: false, guarding: false, orb: null, mount: 0, riding: false, topRank: null, cooldowns: {} },
   toast: null,
   progress: createProgress(),
   stance: 'fist',
@@ -214,7 +215,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         message = `${getSpirit(e.spirit).name} evcilleştirildi! ${progress.hero === 'iris' ? 'Ruh Çarkından seçip çağırabilirsin.' : 'Onu yalnızca Çağırıcı çağırabilir.'}`;
       } else if (e.type === 'challenge') message = `Vahşi ${getSpirit(e.spirit).name} karşına çıktı. Yenersen senin olur!`;
       else if (e.type === 'veil') message = e.on ? 'Dokunulmaz Perde açıldı: hiçbir şey sana dokunamaz, ama öz enerjin tükeniyor.' : 'Dokunulmaz Perde kapandı.';
-      else if (e.type === 'mount') message = 'Gök Kanadı seni sırtına aldı: lanetlerin üstünden uçuyorsun.';
+      else if (e.type === 'mount') message = e.on ? 'Gök Kanadı seni sırtına aldı. Kanat gücü bitmeden in.' : 'Gök Kanadı yere süzülüyor.';
       else if (e.type === 'form') message = e.crowned ? 'HÜKÜMDAR FORMU! Vuruşların iki kat güçlü, aldığın hasar yarıya indi.' : 'LANET FORMU! Bir süreliğine bir lanet gibi dövüşüyorsun: daha sert vurur, daha az hasar alırsın.';
       else if (e.type === 'chill') message = 'Buz laneti sana dokundu: yavaşladın.';
       else if (e.type === 'summon') message = 'Bir ruh hayvanı çağrına geldi.';

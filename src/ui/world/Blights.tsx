@@ -7,7 +7,7 @@ import { getOrb } from '../../data/orbs';
 import { getSpirit, type SpiritKind } from '../../data/spirits';
 import { traps, type TrapDef } from '../../data/traps';
 import { combat, player, useGameStore } from '../../store/gameStore';
-import { ARENA_RADIUS, FOES, isBoss, SLAM_RADIUS, type Ally, type Drop, type Foe, type Pool, type Projectile } from '../../world/combat';
+import { ARENA_RADIUS, FOES, isBoss, SLAM_RADIUS, spiritGrowth, type Ally, type Drop, type Foe, type Pool, type Projectile } from '../../world/combat';
 import { Figure } from '../three/Figure';
 import { villageHunters } from './PlayerController';
 
@@ -607,6 +607,7 @@ function BeastMesh({ ally }: { ally: Ally }) {
   const legs = useRef<(Mesh | null)[]>([]);
   const head = useRef<Group>(null);
   const last = useRef({ x: ally.x, z: ally.z, yaw: 0, strikes: ally.strikes, lunge: 0 });
+  const grow = useGameStore((st) => spiritGrowth(st.progress.level)) ** 0.6;
   useFrame(({ clock }, dt) => {
     const g = root.current;
     if (!g) return;
@@ -622,7 +623,7 @@ function BeastMesh({ ally }: { ally: Ally }) {
     m.lunge = Math.max(0, m.lunge - dt);
     g.position.set(ally.x, Math.min(1, (25 - ally.life) * 3) * 0 + Math.sin(clock.elapsedTime * 3 + ally.id) * 0.03, ally.z);
     g.rotation.y = m.yaw;
-    g.scale.setScalar(Math.min(1, Math.max(0.1, ally.life)) * Math.min(1, (25.2 - ally.life) * 4));
+    g.scale.setScalar(Math.min(1, Math.max(0.1, ally.life)) * grow);
     legs.current.forEach((leg, i) => {
       if (leg) leg.rotation.x = moving ? Math.sin(clock.elapsedTime * 16 + (i % 2) * Math.PI) * 0.7 : 0;
     });
@@ -707,6 +708,7 @@ function SpiritMesh({ kind, at, ally, foe }: { kind: SpiritKind; at: { x: number
   const tail = useRef<Mesh>(null);
   const m = useRef({ x: at.x, z: at.z, yaw: 0, strikes: ally?.strikes ?? 0, act: 0 });
   const color = foe ? '#ff4a5a' : getSpirit(kind).color;
+  const grow = useGameStore((st) => spiritGrowth(st.progress.level)) ** 0.6;
   const hover = HOVER[kind] ?? 0;
 
   useFrame(({ clock }, dt) => {
@@ -725,9 +727,14 @@ function SpiritMesh({ kind, at, ally, foe }: { kind: SpiritKind; at: { x: number
     if (foe && (foe.state === 'windup' || foe.state === 'cast')) s.act = 0.2;
     s.act = Math.max(0, s.act - dt);
     const sunk = foe?.state === 'rise' ? -foe.timer * 2 : 0;
-    g.position.set(at.x, sunk + hover + (hover ? Math.sin(t * 2.5) * 0.25 : 0), at.z);
+    // the mount stands on the ground until it is ridden, then flies just under the hunter
+    const carried = kind === 'roc' && ally && combat.riding;
+    const perched = kind === 'roc' && ally && !combat.riding;
+    g.position.set(at.x, carried ? player.y - 0.5 : perched ? 0.9 : sunk + hover + (hover ? Math.sin(t * 2.5) * 0.25 : 0), at.z);
+    if (carried) s.yaw = player.yaw + Math.PI;
+    if (ally) g.scale.setScalar(grow);
     g.rotation.y = s.yaw;
-    const flap = Math.sin(t * (kind === 'koi' ? 5 : 11));
+    const flap = perched ? Math.sin(t * 2) * 0.15 : Math.sin(t * (kind === 'koi' ? 5 : 11));
     if (wingL.current) wingL.current.rotation.z = 0.2 + flap * 0.7;
     if (wingR.current) wingR.current.rotation.z = -0.2 - flap * 0.7;
     if (tail.current) tail.current.rotation.y = flap * 0.6;

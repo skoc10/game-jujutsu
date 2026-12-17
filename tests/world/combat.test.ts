@@ -31,6 +31,9 @@ import {
   MOUNT_TIME,
   tuning,
   challengeSpirit,
+  maxSpirits,
+  spiritGrowth,
+  toggleMount,
 } from '../../src/world/combat';
 import {
   createProgress,
@@ -638,12 +641,12 @@ describe('elemental blights, guardians and the strongest form', () => {
   it('a summoned spirit beast hunts blights on its own, three at most', () => {
     const state = createCombat();
     const soren = createProgress('iris');
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 6; i++) {
       state.essence = 100;
       state.cooldowns.signature = 0;
       run(state, soren, FIELD, DT, ['signature']);
     }
-    expect(state.allies.filter((a) => a.kind === 'stag')).toHaveLength(3);
+    expect(state.allies.filter((a) => a.kind === 'stag')).toHaveLength(4);
     openTrap(state, traps.find((t) => t.id === 'trap-thicket')!, 1);
     const foe = state.foes[0]!;
     state.foes = [foe];
@@ -769,13 +772,34 @@ describe('guard, veil, orbs and spirits', () => {
     expect(thicket.spirit).toBeUndefined();
   });
 
-  it('the mount carries the hunter for a while', () => {
+  it('the mount lands, is climbed onto, tires in the air and glides down', () => {
     const state = createCombat();
     const soren = { ...createProgress('iris'), tamed: ['stag', 'roc'] as Progress['tamed'] };
     state.essence = 100;
     state.spirit = 'roc';
-    expect(run(state, soren, FIELD, DT, ['signature'])).toContainEqual({ type: 'mount' });
-    expect(state.mount).toBeGreaterThan(MOUNT_TIME - 1);
+    run(state, soren, FIELD, DT, ['signature']);
+    expect(state.allies.map((a) => a.kind)).toEqual(['roc']);
+    expect(state.riding).toBe(false);
+    expect(toggleMount(state, { x: FIELD.x + 30, z: FIELD.z })).toEqual([]);
+    expect(toggleMount(state, FIELD)).toEqual([{ type: 'mount', on: true }]);
+    run(state, soren, FIELD, 3);
+    expect(state.mount).toBeLessThan(MOUNT_TIME - 2.5);
+    // coming down by choice, the wings recover
+    expect(toggleMount(state, FIELD)).toEqual([{ type: 'mount', on: false }]);
+    const tired = state.mount;
+    run(state, soren, FIELD, 3);
+    expect(state.mount).toBeGreaterThan(tired);
+    // staying up until the strength is gone forces a landing
+    toggleMount(state, FIELD);
+    const events = run(state, soren, FIELD, MOUNT_TIME + 1);
+    expect(events).toContainEqual({ type: 'mount', on: false });
+    expect(state.riding).toBe(false);
+  });
+
+  it('spirits grow with the hunter: more of them, and stronger', () => {
+    expect(maxSpirits(1)).toBe(4);
+    expect(maxSpirits(10)).toBe(6);
+    expect(spiritGrowth(6)).toBeGreaterThan(spiritGrowth(1));
   });
 
   it('Ren hits hardest with fists, Mira next', () => {

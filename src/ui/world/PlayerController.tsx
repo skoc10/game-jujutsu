@@ -7,7 +7,7 @@ import { NPC_POOL, NPC_REACH, npcSpots } from '../../data/npcs';
 import { quests } from '../../data/quests';
 import { combat, fxQueue, pendingActions, player, useGameStore } from '../../store/gameStore';
 import { actionFor, keyLabel, type BindAction } from '../../world/bindings';
-import { FOES, isBoss, isElite, openTrap, spawnBoss, stepCombat, trapInReach, type CombatAction } from '../../world/combat';
+import { FOES, isBoss, isElite, mountInReach, openTrap, spawnBoss, stepCombat, toggleMount, trapInReach, type CombatAction } from '../../world/combat';
 import {
   blockedBySurface,
   chestInReach,
@@ -158,7 +158,7 @@ export function PlayerController() {
 
     // Walk: walls and trees first, then anything too tall to step onto. Frost slows, the strongest form quickens.
     combat.guarding = k.has('guard');
-    const pace = (combat.slow > 0 ? 0.5 : 1) * (combat.form > 0 ? 1.25 : 1) * (combat.guarding ? 0.45 : 1) * (combat.mount > 0 ? 2 : 1);
+    const pace = (combat.slow > 0 ? 0.5 : 1) * (combat.form > 0 ? 1.25 : 1) * (combat.guarding ? 0.45 : 1) * (combat.riding ? 2 : 1);
     const input = {
       forward: (k.has('forward') ? 1 : 0) - (k.has('back') ? 1 : 0),
       strafe: (k.has('right') ? 1 : 0) - (k.has('left') ? 1 : 0),
@@ -190,7 +190,7 @@ export function PlayerController() {
     // Height: ride the mount, climb ramps, jump, fall.
     const floor = floorHeight(player, player.y);
     const grounded = player.y <= floor + 0.02 && vy.current <= 0;
-    if (combat.mount > 0) {
+    if (combat.riding) {
       vy.current = 0;
       const want = floor + MOUNT_HEIGHT;
       player.y += Math.max(-CLIMB_SPEED * dt, Math.min(CLIMB_SPEED * dt, want - player.y));
@@ -234,8 +234,15 @@ export function PlayerController() {
     const trap = ground ? trapInReach(combat, player) : undefined;
     const key = keyLabel(game.bindings.interact);
     let prompt: string | null = null;
+    const steed = !combat.riding && ground ? mountInReach(combat, player) : undefined;
     if (item && stage.objective.verb === 'collect') game.completeItem(item.id);
-    else if (item) {
+    if (combat.riding) {
+      // in the air E only ever means: come down
+      if (usePressed.current) events.push(...toggleMount(combat, player));
+      else prompt = `${key}: Gök Kanadı'ndan in`;
+    } else if (item && stage.objective.verb === 'collect') {
+      // picked up above
+    } else if (item) {
       if (usePressed.current) game.completeItem(item.id);
       else prompt = `${key}: ${stage.objective.noun} etkinleştir`;
     } else if (chest) {
@@ -244,6 +251,9 @@ export function PlayerController() {
     } else if (hunter) {
       if (usePressed.current) game.talkTo(hunter.id);
       else prompt = `${key}: ${getHero(hunter.id).name} ile konuş`;
+    } else if (steed) {
+      if (usePressed.current) events.push(...toggleMount(combat, player));
+      else prompt = `${key}: Gök Kanadı'na bin`;
     } else if (trap) {
       if (usePressed.current) events.push(...openTrap(combat, trap, game.progress.level));
       else prompt = trap.guardian ? `${key}: Koruyucu yuvasını aç (zorlu dövüş, kaçış yok)` : trap.spirit ? `${key}: ${trap.name}: vahşi ruhu uyandır ve evcilleştir` : `${key}: Yuvanın kapaklarını aç`;
@@ -300,6 +310,7 @@ export function PlayerController() {
         guarding: combat.guarding,
         orb: combat.orb,
         mount: Math.ceil(combat.mount),
+        riding: combat.riding,
         topRank: ranks.length > 0 ? RANK_ORDER[Math.max(...ranks)]! : null,
         boss: elite
           ? {

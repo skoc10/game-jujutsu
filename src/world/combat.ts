@@ -166,16 +166,22 @@ const CHILL_TIME = 2.5;
 const SHOT_SPEED = 13;
 const SHOT_RANGE = 18;
 const SHOT_WINDUP = 0.6;
-const MAX_BEASTS = 3;
+/** Spirits out at once: four to begin with, one more every three levels, six at most. */
+export const maxSpirits = (level: number) => Math.min(6, 4 + Math.floor((level - 1) / 3));
+/** Spirits grow with the hunter: this much more damage and size per level. */
+export const spiritGrowth = (level: number) => 1 + Math.min(0.8, 0.07 * (level - 1));
 /** Dokunulmaz Perde: essence per second while it is up. */
 export const VEIL_DRAIN = 6;
 /** Guarding with raised hands lets this much of a blow through. */
 export const GUARD = 0.3;
-/** Seconds a summoned mount carries the hunter. */
-export const MOUNT_TIME = 15;
+/** Gök Kanadı's wing strength: seconds of flight when full. It drains in the air and comes back on the ground. */
+export const MOUNT_TIME = 14;
+const MOUNT_RECOVER = 0.6;
+export const MOUNT_REACH = 4;
 const LUNGE_RANGE = 8;
 const STORM_RADIUS = 6;
-const BEAST_LIFE = 25;
+const BEAST_LIFE = 16;
+const ROC_LIFE = 90;
 
 const SLAM_WINDUP = 1.3;
 export const SLAM_RADIUS = 6;
@@ -310,8 +316,10 @@ export interface CombatState {
   orbPick: OrbKind;
   /** The spirit the wheel is set to. */
   spirit: SpiritKind;
-  /** Seconds of flight left on a summoned mount. */
+  /** The mount's wing strength left, in seconds of flight. */
   mount: number;
+  /** The hunter is on the mount's back, in the air. */
+  riding: boolean;
   pools: Pool[];
   traps: Record<string, TrapState>;
   cooldowns: Record<ActiveSkill, number>;
@@ -357,7 +365,7 @@ export type CombatEvent =
   | { type: 'veil'; on: boolean }
   | { type: 'orb'; orb: OrbKind }
   | { type: 'thrown'; orb: OrbKind }
-  | { type: 'mount' }
+  | { type: 'mount'; on: boolean }
   | { type: 'tamed'; spirit: SpiritKind }
   | { type: 'guarded' }
   | { type: 'challenge'; spirit: SpiritKind }
@@ -387,7 +395,8 @@ export function createCombat(level = 1, seed = 7): CombatState {
     orb: null,
     orbPick: 'red',
     spirit: 'stag',
-    mount: 0,
+    mount: MOUNT_TIME,
+    riding: false,
     pools: [],
     traps: Object.fromEntries(traps.map((t) => [t.id, { state: 'armed', rearm: 0 } satisfies TrapState])),
     cooldowns: { punch: 0, kick: 0, slash: 0, shock: 0, barrage: 0, bladeThrow: 0, undertow: 0, burst: 0, collapse: 0, flow: 0, domain: 0, signature: 0, lunge: 0, storm: 0, veil: 0 },
@@ -671,14 +680,17 @@ function perform(state: CombatState, progress: Progress, pose: PlayerPose, actio
       // Ruh Çağır: a spirit beast joins the fight; the oldest leaves if there are too many
       if (state.spirit === 'roc') {
         // Gök Kanadı is ridden, not sent to fight
-        state.mount = MOUNT_TIME;
-        events.push({ type: 'mount' });
+        // Gök Kanadı lands beside the hunter and waits to be mounted
+        state.allies = state.allies.filter((a) => a.kind !== 'roc');
+        const land = { x: pose.x + facing.x * 3, z: pose.z + facing.z * 3 };
+        state.allies.push({ id: state.nextId++, kind: 'roc', ...land, life: ROC_LIFE, cooldown: 0, strikes: 0 });
+        events.push({ type: 'summon', ...land });
         return;
       }
-      const beasts = state.allies.filter((a) => a.kind !== 'hunter');
-      if (beasts.length >= MAX_BEASTS) state.allies = state.allies.filter((a) => a !== beasts[0]);
+      const beasts = state.allies.filter((a) => a.kind !== 'hunter' && a.kind !== 'roc');
+      if (beasts.length >= maxSpirits(progress.level)) state.allies = state.allies.filter((a) => a !== beasts[0]);
       const at = { x: pose.x + facing.x * 2.5, z: pose.z + facing.z * 2.5 };
-      state.allies.push({ id: state.nextId++, kind: state.spirit, ...at, life: BEAST_LIFE, cooldown: 0.4, strikes: 0 });
+      state.allies.push({ id: state.nextId++, kind: state.spirit, ...at, life: BEAST_LIFE + progress.level, cooldown: 0.4, strikes: 0 });
       events.push({ type: 'summon', ...at });
     }
     return;
@@ -1097,6 +1109,23 @@ export function challengeSpirit(state: CombatState, spirit: SpiritKind, pose: Pl
   return [{ type: 'challenge', spirit }];
 }
 
+/** The mount waiting close enough to climb onto, if any. */
+export function mountInReach(state: CombatState, pose: Point): Ally | undefined {
+  return state.allies.find((a) => a.kind === 'roc' && distance(a, pose) <= MOUNT_REACH);
+}
+
+/** Climbs onto the mount, or back down from it. */
+export function toggleMount(state: CombatState, pose: Point): CombatEvent[] {
+  if (state.riding) {
+    state.riding = false;
+    return [{ type: 'mount', on: false }];
+  }
+  if (!mountInReach(state, pose)) return [];
+  if (state.mount < 2) return [{ type: 'denied', skill: 'signature', reason: 'Gök Kanadı yorgun; kanat gücü dolsun' }];
+  state.riding = true;
+  return [{ type: 'mount', on: true }];
+}
+
 /** The sealed nest the hunter is close enough to open, if any. */
 export function trapInReach(state: CombatState, pose: Point): TrapDef | undefined {
   return traps.find((t) => state.traps[t.id]?.state === 'armed' && distance(t, pose) <= t.radius);
@@ -1150,6 +1179,12 @@ const KOI_HEAL = 5;
 function stepAllies(state: CombatState, progress: Progress, pose: PlayerPose, dt: number, events: CombatEvent[]): void {
   for (const ally of state.allies) {
     const kit = ALLY[ally.kind];
+    if (ally.kind === 'roc') {
+      // carries the hunter while ridden; otherwise waits where it landed, and only then does its time run
+      if (state.riding) Object.assign(ally, { x: pose.x, z: pose.z });
+      else ally.life -= dt;
+      continue;
+    }
     ally.life -= dt;
     ally.cooldown = Math.max(0, ally.cooldown - dt);
     const target =
@@ -1159,7 +1194,7 @@ function stepAllies(state: CombatState, progress: Progress, pose: PlayerPose, dt
     const goal = target ?? { x: pose.x + Math.cos(ally.id) * 2.5, z: pose.z + Math.sin(ally.id) * 2.5 };
     const gap = distance(ally, goal);
     const reach = target ? kit.reach + FOES[target.kind].radius : 0.6;
-    if (ally.kind === 'koi' && state.hp > 0) state.hp = Math.min(maxHpAt(progress.level), state.hp + KOI_HEAL * dt);
+    if (ally.kind === 'koi' && state.hp > 0) state.hp = Math.min(maxHpAt(progress.level), state.hp + KOI_HEAL * spiritGrowth(progress.level) * dt);
     if (gap > reach) {
       const step = Math.min(gap - reach, kit.speed * dt) / gap;
       ally.x += (goal.x - ally.x) * step;
@@ -1180,7 +1215,8 @@ function stepAllies(state: CombatState, progress: Progress, pose: PlayerPose, dt
         events.push({ type: 'bolt', x: target.x, z: target.z });
         shove(target, ally, 9, 0.4);
       }
-      damageFoe(state, target, kit.damage * damageScale(progress, 'power'), false, spec, events);
+      const grown = ally.kind === 'hunter' ? 1 : spiritGrowth(progress.level);
+      damageFoe(state, target, kit.damage * damageScale(progress, 'power') * grown, false, spec, events);
     }
     // a companion left far behind catches up at once
     if (distance(ally, pose) > 40) Object.assign(ally, { x: pose.x + 2, z: pose.z + 2 });
@@ -1205,7 +1241,15 @@ export function stepCombat(
 
   state.flow = Math.max(0, state.flow - dt);
   state.slow = Math.max(0, state.slow - dt);
-  state.mount = Math.max(0, state.mount - dt);
+  // Wing strength drains in the air and returns on the ground; when it is gone the mount glides down.
+  const roc = state.allies.find((a) => a.kind === 'roc');
+  if (state.riding) {
+    state.mount = Math.max(0, state.mount - dt);
+    if (state.mount === 0 || !roc) {
+      state.riding = false;
+      events.push({ type: 'mount', on: false });
+    }
+  } else state.mount = Math.min(MOUNT_TIME, state.mount + MOUNT_RECOVER * dt);
   // the veil eats essence for as long as it is up, and drops when there is none left
   if (state.veil) {
     state.essence = Math.max(0, state.essence - VEIL_DRAIN * dt);
