@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { getHero } from '../../data/heroes';
 import { useGameStore } from '../../store/gameStore';
+import { BookTab, TeamTab } from './BookTabs';
 import { BIND_LABELS, keyLabel, RESERVED, type BindAction } from '../../world/bindings';
 import {
   learnBlockReason,
@@ -113,7 +114,7 @@ const KEY_GROUPS: { title: string; actions: BindAction[] }[] = [
   { title: 'Hareket', actions: ['forward', 'back', 'left', 'right', 'sprint', 'jump'] },
   { title: 'Dövüş', actions: ['swap', 'guard', 'skill1', 'skill2', 'tonic'] },
   { title: 'Teknikler', actions: ['skill3', 'skill4', 'skill5', 'signature', 'wheel', 'veil', 'flow', 'domain', 'form'] },
-  { title: 'Diğer', actions: ['interact', 'panel', 'mute'] },
+  { title: 'Diğer', actions: ['interact', 'panel', 'map', 'mute'] },
 ];
 
 function KeysTab() {
@@ -161,11 +162,13 @@ function KeysTab() {
   );
 }
 
-type Tab = MasteryTree | 'keys';
+type Tab = MasteryTree | 'keys' | 'book' | 'team';
 const TABS: [Tab, string][] = [
   ['fist', 'Yumruk'],
   ['blade', 'Kılıç'],
   ['power', 'Teknik'],
+  ['book', 'Kitap'],
+  ['team', 'Ekip'],
   ['keys', 'Tuşlar'],
 ];
 
@@ -207,7 +210,7 @@ export function MasteryPanel() {
         ))}
       </div>
 
-      {tab === 'keys' ? <KeysTab /> : <TreeTab treeId={tab} />}
+      {tab === 'keys' ? <KeysTab /> : tab === 'book' ? <BookTab /> : tab === 'team' ? <TeamTab /> : <TreeTab treeId={tab} />}
       <p className="mt-4 text-xs text-mist">
         Parşömenler lanetlerden, temizlenen kapanlardan ve sandıklardan çıkar. Bir yeteneği almak için o dalın rütbesi de yetmelidir; rütbe o dalla isabet ettirdikçe artar.
       </p>

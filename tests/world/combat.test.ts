@@ -633,9 +633,32 @@ describe('elemental blights, guardians and the strongest form', () => {
     const state = createCombat();
     expect(run(state, createProgress(), FIELD, DT, ['form'])).toContainEqual(expect.objectContaining({ type: 'denied', skill: 'form' }));
     const crowned = { ...createProgress(), relics: FORM_RELICS };
-    expect(run(state, crowned, FIELD, DT, ['form'])).toContainEqual({ type: 'form', crowned: true });
-    expect(state.form).toBeGreaterThan(FORM_TIME - 1);
-    expect(run(state, crowned, FIELD, DT, ['form'])).toContainEqual(expect.objectContaining({ type: 'denied' }));
+    expect(run(state, crowned, FIELD, DT, ['form'])).toContainEqual({ type: 'form', crowned: true, on: true });
+    // it is worn for as long as the hunter likes, and taken off with the same key
+    run(state, crowned, FIELD, FORM_TIME * 3);
+    expect(state.form).toBeGreaterThan(0);
+    expect(run(state, crowned, FIELD, DT, ['form'])).toContainEqual({ type: 'form', crowned: true, on: false });
+    expect(state.form).toBe(0);
+    expect(run(state, crowned, FIELD, DT, ['form'])).toContainEqual({ type: 'form', crowned: true, on: true });
+  });
+
+  it('the mouth blight is slow on foot but throws itself at the hunter', () => {
+    const state = createCombat();
+    const maw = foe(state, ahead(9), 'maw');
+    Object.assign(maw, { state: 'chase', timer: 0 });
+    expect(FOES.maw.speed).toBeLessThan(FOES.imp.speed);
+    const events = run(state, createProgress(), FIELD, 0.2);
+    expect(maw.state).toBe('leap');
+    expect(events).toContainEqual(expect.objectContaining({ type: 'slamWarn' }));
+    // it comes down where the hunter stood; whoever is still there is hurt
+    const landed = run(state, createProgress(), FIELD, 1);
+    expect(distance2(maw)).toBeLessThan(1);
+    expect(landed).toContainEqual(expect.objectContaining({ type: 'hurt' }));
+  });
+
+  it('the later great blights are each stronger than the last', () => {
+    const order = ['pyre', 'vesper', 'hrimm', 'morrow', 'aurel', 'malgrim'] as const;
+    for (let i = 1; i < order.length; i++) expect(FOES[order[i]!].hp).toBeGreaterThan(FOES[order[i - 1]!].hp);
   });
 
   it('a summoned spirit beast hunts blights on its own, three at most', () => {
@@ -840,8 +863,8 @@ describe('variety and the curse form', () => {
   it('the curse form needs a chest opened first, and is weaker than the crowned one', () => {
     const state = createCombat();
     expect(run(state, createProgress(), FIELD, DT, ['form'])).toContainEqual(expect.objectContaining({ type: 'denied' }));
-    expect(run(state, { ...createProgress(), cursed: true }, FIELD, DT, ['form'])).toContainEqual({ type: 'form', crowned: false });
-    expect(state.form).toBeLessThan(FORM_TIME);
+    expect(run(state, { ...createProgress(), cursed: true }, FIELD, DT, ['form'])).toContainEqual({ type: 'form', crowned: false, on: true });
+    expect(state.crowned).toBe(false);
   });
 });
 

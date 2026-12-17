@@ -12,6 +12,7 @@ import { challengeSpirit, FORM_RELICS, MOUNT_TIME } from '../../world/combat';
 import { relicCount } from '../../world/progress';
 import { getSkillInfo, hasSkill, MAX_ESSENCE, maxHpAt, skillLevel, xpToNext } from '../../world/progress';
 import { objectiveText } from '../../world/quest';
+import { BigMap } from './BigMap';
 import { MasteryPanel, slotKey } from './MasteryPanel';
 
 const TOAST_MS = 5000;
@@ -198,7 +199,7 @@ export function WorldHud() {
           data-testid="form"
         >
           <span className="block font-display text-sm font-bold tracking-widest text-rose-200">{relicCount(progress) >= FORM_RELICS ? 'Hükümdar Formu' : 'Lanet Formu'}</span>
-          {hud.form > 0 ? `${hud.form} sn` : hud.formIn > 0 ? `${hud.formIn} sn sonra` : `${keyLabel(bindings.form)} ile kuşan`}
+          {hud.form > 0 ? `Açık · ${keyLabel(bindings.form)} ile çık` : `${keyLabel(bindings.form)} ile kuşan`}
         </p>
       )}
       {hud.form > 0 && <div className="pointer-events-none absolute inset-0 ring-[10px] ring-inset ring-rose-600/40" />}
@@ -248,7 +249,7 @@ export function WorldHud() {
         {keyLabel(bindings.back)}
         {keyLabel(bindings.right)}: yürü · {keyLabel(bindings.sprint)}: koş
         <br />
-        {keyLabel(bindings.interact)}: etkileşim · {keyLabel(bindings.panel)}: yetenekler ve tuşlar
+        {keyLabel(bindings.interact)}: etkileşim · {keyLabel(bindings.panel)}: yetenekler, kitap, ekip · {keyLabel(bindings.map)}: harita
       </p>
 
       {!locked && !panelOpen && (
@@ -257,6 +258,7 @@ export function WorldHud() {
         </p>
       )}
       {panelOpen && <MasteryPanel />}
+      <BigMap />
     </div>
   );
 }

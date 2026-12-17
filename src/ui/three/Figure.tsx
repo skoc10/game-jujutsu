@@ -31,6 +31,8 @@ const humans: Record<UnitDefId, HumanLook> = {
   ren: { skin: '#e9c9a8', hair: '#3a418a', outfit: '#3a4488', dark: '#232a5c', trim: '#ff5d73', hairStyle: 'spiky' },
   victor: { skin: '#8a5a3c', hair: '#e3e7ee', outfit: '#6a7088', dark: '#3d4254', trim: '#e8c15a', hairStyle: 'crop', extra: 'blade' },
   mira: { skin: '#f0d5bd', hair: '#2f8a94', outfit: '#4a4f9a', dark: '#2c3068', trim: '#4fd1c5', hairStyle: 'long', extra: 'spirit' },
+  // Hoca Thorne: grey, in a black coat
+  teacher: { skin: '#c9a688', hair: '#a4a8b0', outfit: '#22242c', dark: '#121318', trim: '#b03a2e', hairStyle: 'crop' },
 };
 
 function Human({ look, pose }: { look: HumanLook; pose: RefObject<Pose> }) {

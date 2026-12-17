@@ -1,7 +1,7 @@
 /** Every kind of blight a trap can release. */
 import type { SpiritKind } from './spirits';
 
-export type FoeKind = 'imp' | 'brute' | 'ember' | 'frost' | 'shade' | 'wild' | 'stalker' | 'spitter' | 'bulwark';
+export type FoeKind = 'imp' | 'brute' | 'ember' | 'frost' | 'shade' | 'wild' | 'stalker' | 'spitter' | 'bulwark' | 'maw' | 'lank' | 'golem';
 
 export interface TrapDef {
   id: string;

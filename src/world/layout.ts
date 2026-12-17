@@ -78,7 +78,7 @@ export const villages = [
   { name: 'Terk Edilmiş Köy', x: 2, z: 18, r: 30 },
   { name: 'Sisli Köy', x: 100, z: 80, r: 24 },
   { name: 'Kül Köyü', x: -100, z: -92, r: 26 },
-  { name: 'Cücesi Okulu', x: -44, z: 108, r: 26 },
+  { name: 'Cücesi Okulu', x: -44, z: 112, r: 24 },
 ];
 
 const WALL = 0.5;
@@ -116,13 +116,32 @@ export const lived: Box[] = [
   { x: 100, z: 98, w: 8, d: 6, h: 8, kind: 'solid' },
 ];
 
-/** Cücesi Okulu: a main hall and two wings around a courtyard, north-west of the start. */
+/** A table of rock with a flight of stairs or a ramp up its south or north face. */
+export interface Peak {
+  x0: number;
+  x1: number;
+  z0: number;
+  z1: number;
+  h: number;
+  /** The way up: `foot` is the z where it meets the ground, `top` where it meets the table. */
+  stairs: { x0: number; x1: number; foot: number; top: number };
+}
+
+/** The great mountain Cücesi Okulu stands on: a long stair climbs its south face. */
+export const SCHOOL_PEAK: Peak = { x0: -78, x1: -10, z0: 92, z1: 140, h: 16, stairs: { x0: -49, x1: -39, foot: 52, top: 92 } };
+/** Kartal Tepesi in the east; in the Buz Diyarı it freezes into a glacier. Its ramp comes down the south side. */
+export const ICE_PEAK: Peak = { x0: 94, x1: 126, z0: -32, z1: -8, h: 10, stairs: { x0: 106, x1: 114, foot: 16, top: -8 } };
+export const peaks: Peak[] = [SCHOOL_PEAK, ICE_PEAK];
+
+/** Cücesi Okulu, on top of the mountain: the great hall, two wings, a bell tower and a dormitory around a wide yard. */
 export const school: Box[] = [
-  { x: -44, z: 122, w: 28, d: 9, h: 10, kind: 'solid' },
-  { x: -61, z: 108, w: 7, d: 16, h: 6, kind: 'solid' },
-  { x: -27, z: 108, w: 7, d: 16, h: 6, kind: 'solid' },
+  { x: -44, z: 125, w: 36, d: 10, h: 12, kind: 'solid' },
+  { x: -68, z: 108, w: 8, d: 18, h: 7, kind: 'solid' },
+  { x: -20, z: 108, w: 8, d: 18, h: 7, kind: 'solid' },
+  { x: -70, z: 128, w: 8, d: 8, h: 20, kind: 'solid' },
+  { x: -18, z: 128, w: 8, d: 8, h: 9, kind: 'solid' },
 ];
-export const SCHOOL_GATE = { x: -44, z: 92 };
+export const SCHOOL_GATE = { x: -44, z: 94 };
 
 /** Buildings that are still standing: boarded up, no way in. */
 export const solids: Box[] = [
@@ -158,6 +177,8 @@ export interface Surface {
   z1: number;
   ya: number;
   yb: number;
+  /** Solid rock all the way down: nothing walks under it. */
+  solid?: boolean;
 }
 
 function towerSurfaces(t: Tower): Surface[] {
@@ -200,7 +221,26 @@ const logSurface = (l: (typeof logs)[number]): Surface => {
   return { x0: l.x - hx, x1: l.x + hx, z0: l.z - hz, z1: l.z + hz, ya: LOG_HEIGHT, yb: LOG_HEIGHT };
 };
 
-export const surfaces: Surface[] = [...towers.flatMap(towerSurfaces), ...logs.map(logSurface)];
+const peakSurfaces = (p: Peak): Surface[] => {
+  const st = p.stairs;
+  const up = st.foot < st.top;
+  return [
+    { x0: p.x0, x1: p.x1, z0: p.z0, z1: p.z1, ya: p.h, yb: p.h, solid: true },
+    { x0: st.x0, x1: st.x1, z0: Math.min(st.foot, st.top), z1: Math.max(st.foot, st.top), ya: up ? 0 : p.h, yb: up ? p.h : 0, solid: true },
+  ];
+};
+
+export const surfaces: Surface[] = [...towers.flatMap(towerSurfaces), ...logs.map(logSurface), ...peaks.flatMap(peakSurfaces)];
+
+/** True on a peak or its stairs: no trees grow there and no blight climbs it. */
+export function onPeak(p: Point, pad = 0): boolean {
+  return peaks.some((k) => {
+    const st = k.stairs;
+    const inTable = p.x > k.x0 - pad && p.x < k.x1 + pad && p.z > k.z0 - pad && p.z < k.z1 + pad;
+    const inStairs = p.x > st.x0 - pad && p.x < st.x1 + pad && p.z > Math.min(st.foot, st.top) - pad && p.z < Math.max(st.foot, st.top) + pad;
+    return inTable || inStairs;
+  });
+}
 
 /** How high you can step up without a ramp. */
 export const STEP_UP = 0.7;
@@ -225,7 +265,7 @@ export function blockedBySurface(p: Point, y: number, list: Surface[] = surfaces
   return list.some((s) => {
     if (!over(s, p)) return false;
     const h = heightAt(s, p.z);
-    return h > y + STEP_UP && h < y + BODY_HEIGHT;
+    return h > y + STEP_UP && (s.solid || h < y + BODY_HEIGHT);
   });
 }
 
@@ -307,7 +347,8 @@ export const paths: [Point, Point][] = [
   [{ x: -10, z: -52 }, { x: 20, z: -98 }],
   [{ x: 60, z: -30 }, { x: 110, z: -50 }],
   [{ x: 110, z: -62 }, { x: 112, z: -108 }],
-  [{ x: 0, z: 62 }, { x: -44, z: 90 }],
+  [{ x: 0, z: 62 }, { x: -44, z: 50 }],
+  [{ x: 100, z: 60 }, { x: 110, z: 18 }],
 ];
 export const PATH_HALF_WIDTH = 2.6;
 
@@ -335,6 +376,7 @@ export const trees: Tree[] = [];
     const p = { x: (hash(i, 1) - 0.5) * span, z: (hash(i, 2) - 0.5) * span };
     if (p.x > OPEN.x0 && p.x < OPEN.x1 && p.z > OPEN.z0 && p.z < OPEN.z1) continue;
     if (clearings.some((c) => distance(c, p) < c.r)) continue;
+    if (onPeak(p, 3)) continue;
     if (paths.some(([a, b]) => distanceToSegment(p, a, b) < PATH_HALF_WIDTH)) continue;
     if (buildings.some((b) => Math.abs(p.x - b.x) < b.w / 2 + 1.5 && Math.abs(p.z - b.z) < b.d / 2 + 1.5)) continue;
     trees.push({ ...p, s: 0.8 + hash(i, 3) * 0.9 });
@@ -344,7 +386,9 @@ export const trees: Tree[] = [];
 // ---------- Collision ----------
 
 /** Everything the player cannot walk through. */
-export const colliderBoxes: Box[] = [...buildings, ...graveBoxes];
+/** The crags behind the school: nobody walks off the back of the mountain. */
+const crags: Box[] = [{ x: -44, z: 137.5, w: 68, d: 5, h: 30, kind: 'solid' }];
+export const colliderBoxes: Box[] = [...buildings, ...graveBoxes, ...crags];
 export const colliderCircles: Circle[] = [
   ...trees.map((t) => ({ x: t.x, z: t.z, r: 0.45 * t.s })),
   // a nest's post, so nobody can stand inside the box on top of it

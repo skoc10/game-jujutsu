@@ -19,6 +19,7 @@ export type BindAction =
   | 'jump'
   | 'guard'
   | 'wheel'
+  | 'map'
   | 'veil'
   | 'tonic'
   | 'interact'
@@ -46,6 +47,7 @@ export const DEFAULT_BINDINGS: Bindings = {
   jump: 'Space',
   guard: 'KeyF',
   wheel: 'KeyR',
+  map: 'KeyB',
   veil: 'KeyZ',
   tonic: 'KeyH',
   interact: 'KeyE',
@@ -72,6 +74,7 @@ export const BIND_LABELS: Record<BindAction, string> = {
   jump: 'Zıpla',
   guard: 'Koru (basılı tut)',
   wheel: 'Ruh / Top çarkı',
+  map: 'Büyük harita',
   veil: 'Dokunulmaz Perde',
   tonic: 'İksir iç',
   interact: 'Etkileşim',
@@ -113,7 +116,7 @@ export function actionFor(bindings: Bindings, code: string): BindAction | undefi
   return (Object.keys(bindings) as BindAction[]).find((action) => bindings[action] === normal);
 }
 
-const STORAGE_KEY = 'seal-hunters-keys-v4';
+const STORAGE_KEY = 'seal-hunters-keys-v5';
 
 export function loadBindings(): Bindings {
   try {

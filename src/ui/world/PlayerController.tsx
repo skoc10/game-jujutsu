@@ -2,10 +2,10 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useRef } from 'react';
 import { playSfx, unlockAudio } from '../../audio/sfx';
 import { bosses } from '../../data/bosses';
-import { getHero, type HeroId } from '../../data/heroes';
-import { NPC_POOL, NPC_REACH, npcSpots } from '../../data/npcs';
+import type { HeroId } from '../../data/heroes';
+import { NPC_POOL, NPC_REACH, npcSpots, TEACHER } from '../../data/npcs';
 import { quests } from '../../data/quests';
-import { combat, fxQueue, pendingActions, player, useGameStore } from '../../store/gameStore';
+import { combat, fxQueue, memberName, pendingActions, player, useGameStore } from '../../store/gameStore';
 import { actionFor, keyLabel, type BindAction } from '../../world/bindings';
 import { FOES, isBoss, isElite, mountInReach, openTrap, spawnBoss, stepCombat, toggleMount, trapInReach, type CombatAction } from '../../world/combat';
 import {
@@ -19,6 +19,7 @@ import {
   PLAYER_RADIUS,
   villages,
   WORLD_HALF,
+  SCHOOL_PEAK,
 } from '../../world/layout';
 import { bearingTo, stepPlayer } from '../../world/movement';
 import { canEnterBattle, currentWaypoint, itemInReach } from '../../world/quest';
@@ -45,7 +46,7 @@ const SKILL_KEYS: Partial<Record<BindAction, CombatAction>> = {
   tonic: 'tonic',
 };
 
-/** The hunters standing in Sisli Köy: everyone with a body who is not the player. */
+/** The hunters standing in the school yard: everyone with a body who is not the player. */
 export function villageHunters(hero: HeroId): { id: HeroId; x: number; z: number; facing: number }[] {
   return NPC_POOL.filter((id) => id !== hero)
     .slice(0, npcSpots.length)
@@ -86,6 +87,13 @@ export function PlayerController() {
         if (open && locked()) document.exitPointerLock();
         return;
       }
+      if (action === 'map') {
+        if (e.repeat) return;
+        const open = !store().mapOpen;
+        store().setMap(open);
+        if (open && locked()) document.exitPointerLock();
+        return;
+      }
       if (action === 'wheel') {
         if (e.repeat) return;
         const hero = store().progress.hero;
@@ -95,7 +103,7 @@ export function PlayerController() {
         if (open && locked()) document.exitPointerLock();
         return;
       }
-      if (store().panelOpen || store().wheelOpen || e.repeat) return;
+      if (store().panelOpen || store().wheelOpen || store().mapOpen || e.repeat) return;
       held.current.add(action);
       if (action === 'jump') jumpPressed.current = true;
       // the first two skill keys follow the weapon in hand
@@ -115,7 +123,7 @@ export function PlayerController() {
     const blur = () => held.current.clear();
     const mouseDown = (e: MouseEvent) => {
       unlockAudio();
-      if (store().panelOpen || store().wheelOpen) return;
+      if (store().panelOpen || store().wheelOpen || store().mapOpen) return;
       // The first click captures the mouse; after that, clicks are attacks.
       if (!locked()) return void canvas.requestPointerLock?.();
       const blade = store().stance === 'blade';
@@ -150,7 +158,7 @@ export function PlayerController() {
     const k = held.current;
     let game = useGameStore.getState();
     if (!quests[game.stage] || game.mode !== 'explore') return;
-    if (game.panelOpen || game.wheelOpen) {
+    if (game.panelOpen || game.wheelOpen || game.mapOpen) {
       k.clear();
       pendingActions.length = 0;
       return;
@@ -216,8 +224,10 @@ export function PlayerController() {
     }
 
     // A companion who was asked along walks with the hunter, and returns after a fall.
-    if (game.companion && !combat.allies.some((a) => a.kind === 'hunter')) {
-      combat.allies.push({ id: combat.nextId++, kind: 'hunter', x: player.x + 2, z: player.z + 2, life: Infinity, cooldown: 1, strikes: 0 });
+    const walking = combat.allies.filter((a) => a.kind === 'hunter');
+    if (walking.length !== game.team.length || walking.some((a) => !game.team.includes(a.who ?? ''))) {
+      combat.allies = combat.allies.filter((a) => a.kind !== 'hunter');
+      game.team.forEach((who, i) => combat.allies.push({ id: combat.nextId++, kind: 'hunter', who, x: player.x + 2 - i, z: player.z + 2, life: Infinity, cooldown: 1, strikes: 0 }));
       combat.rev += 1;
     }
 
@@ -230,7 +240,10 @@ export function PlayerController() {
     const ground = player.y < 1;
     const item = ground ? itemInReach(stage, game.done, player) : undefined;
     const chest = chestInReach(player, player.y, game.opened);
-    const hunter = ground ? villageHunters(game.progress.hero).find((n) => distance(n, player) <= NPC_REACH) : undefined;
+    // the school's people stand up on the mountain; those already in the team are walking with you instead
+    const atSchool = player.y > SCHOOL_PEAK.h - 1;
+    const people = [TEACHER, ...villageHunters(game.progress.hero).filter((n) => !game.team.includes(n.id))];
+    const hunter = atSchool ? people.find((n) => distance(n, player) <= NPC_REACH) : undefined;
     const trap = ground ? trapInReach(combat, player) : undefined;
     const key = keyLabel(game.bindings.interact);
     let prompt: string | null = null;
@@ -250,7 +263,7 @@ export function PlayerController() {
       else prompt = `${key}: Sandığı aç`;
     } else if (hunter) {
       if (usePressed.current) game.talkTo(hunter.id);
-      else prompt = `${key}: ${getHero(hunter.id).name} ile konuş`;
+      else prompt = `${key}: ${memberName(hunter.id)} ile konuş`;
     } else if (steed) {
       if (usePressed.current) events.push(...toggleMount(combat, player));
       else prompt = `${key}: Gök Kanadı'na bin`;

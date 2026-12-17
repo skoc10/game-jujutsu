@@ -3,6 +3,9 @@ import { actionFor, DEFAULT_BINDINGS, keyLabel, rebind } from '../../src/world/b
 import { quests } from '../../src/data/quests';
 import { bosses } from '../../src/data/bosses';
 import { traps } from '../../src/data/traps';
+import { book } from '../../src/data/book';
+import { jobs, npcSpots, TEACHER } from '../../src/data/npcs';
+import { FOES } from '../../src/world/combat';
 import {
   blockedBySurface,
   chestInReach,
@@ -13,7 +16,10 @@ import {
   FLOOR_HEIGHT,
   floorHeight,
   PLAYER_RADIUS,
+  ICE_PEAK,
+  onPeak,
   ruins,
+  SCHOOL_PEAK,
   START,
   towers,
   trees,
@@ -225,5 +231,58 @@ describe('key layout', () => {
     expect(keyLabel('KeyQ')).toBe('Q');
     expect(keyLabel('Digit3')).toBe('3');
     expect(keyLabel('ShiftLeft')).toBe('Shift');
+  });
+});
+
+describe('the school on the mountain', () => {
+  const st = SCHOOL_PEAK.stairs;
+  const mid = (st.x0 + st.x1) / 2;
+
+  it('cannot be walked into from the ground, only climbed by the stair', () => {
+    expect(blockedBySurface({ x: SCHOOL_PEAK.x0 + 1, z: SCHOOL_PEAK.z0 + 10 }, 0)).toBe(true);
+    // the side of the stair is a wall too
+    expect(blockedBySurface({ x: st.x0 + 0.2, z: (st.foot + st.top) / 2 }, 0)).toBe(true);
+    let y = 0;
+    for (let z = st.foot - 1; z <= st.top + 2; z += 0.2) {
+      expect(blockedBySurface({ x: mid, z }, y)).toBe(false);
+      y = floorHeight({ x: mid, z }, y);
+    }
+    expect(y).toBe(SCHOOL_PEAK.h);
+  });
+
+  it('keeps its people in the yard, clear of walls and trees', () => {
+    for (const who of [TEACHER, ...npcSpots]) {
+      expect(floorHeight(who, SCHOOL_PEAK.h)).toBe(SCHOOL_PEAK.h);
+      expect(collides(who, PLAYER_RADIUS, colliderBoxes, WORLD_HALF, colliderCircles)).toBe(false);
+    }
+    expect(trees.some((t) => onPeak(t))).toBe(false);
+    expect(traps.some((t) => onPeak(t, 2))).toBe(false);
+  });
+
+  it('the glacier holds an ice seal that can only be reached from the top', () => {
+    const seal = quests.find((q) => q.id === 'frozen')!.objective.items.find((i) => i.y)!;
+    expect(seal.y).toBe(ICE_PEAK.h);
+    expect(floorHeight(seal, ICE_PEAK.h)).toBe(ICE_PEAK.h);
+    expect(blockedBySurface(seal, 0)).toBe(true);
+  });
+});
+
+describe('the book and the school tasks', () => {
+  it('has a page for every blight there is', () => {
+    expect(book.map((b) => b.kind).sort()).toEqual(Object.keys(FOES).sort());
+  });
+
+  it('asks only for blights that exist, and always pays something', () => {
+    for (const job of jobs) {
+      for (const kind of job.kinds) expect(FOES[kind]).toBeDefined();
+      expect(Object.values(job.reward).some((n) => n > 0)).toBe(true);
+    }
+  });
+
+  it('runs six hunts through five realms, ending with the strongest blight', () => {
+    expect(quests).toHaveLength(6);
+    expect(new Set(quests.map((q) => q.realm)).size).toBe(5);
+    expect(quests[quests.length - 1]!.enemy).toBe('malgrim');
+    expect(new Set(quests.map((q) => q.enemy)).size).toBe(6);
   });
 });

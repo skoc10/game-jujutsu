@@ -2,13 +2,15 @@ import { useFrame } from '@react-three/fiber';
 import { useRef, useState } from 'react';
 import type { Group, Mesh, MeshStandardMaterial } from 'three';
 import { bosses, type BossKind } from '../../data/bosses';
-import { getHero } from '../../data/heroes';
+import { getHero, type HeroId } from '../../data/heroes';
+import { TEACHER } from '../../data/npcs';
 import { getOrb } from '../../data/orbs';
 import { getSpirit, type SpiritKind } from '../../data/spirits';
 import { traps, type TrapDef } from '../../data/traps';
 import { combat, player, useGameStore } from '../../store/gameStore';
 import { ARENA_RADIUS, FOES, isBoss, SLAM_RADIUS, spiritGrowth, type Ally, type Drop, type Foe, type Pool, type Projectile } from '../../world/combat';
 import { Figure } from '../three/Figure';
+import { floorHeight, SCHOOL_PEAK } from '../../world/layout';
 import { villageHunters } from './PlayerController';
 
 /** Re-renders the caller whenever blights, drops, projectiles or allies are added or removed. */
@@ -115,6 +117,25 @@ function BlightMesh({ foe }: { foe: Foe & { kind: Lesser } }) {
           {kind === 'frost' ? <tetrahedronGeometry args={[0.38, 0]} /> : <icosahedronGeometry args={[kind === 'brute' ? 0.3 : 0.36, 0]} />}
           {limb}
         </mesh>
+        {kind !== 'frost' && kind !== 'ember' && (
+          <group position={[0, kind === 'brute' ? 1.3 : 1.28, 0.42]}>
+            {/* a torn mouth of crooked teeth, and an eye where no eye should be */}
+            {[-0.2, -0.1, 0, 0.1, 0.2].map((x, i) => (
+              <mesh key={x} position={[x, i % 2 ? 0.03 : -0.03, 0.06]} rotation={[i % 2 ? Math.PI : 0, 0, x * 2]}>
+                <coneGeometry args={[0.035, 0.16 + (i % 3) * 0.05, 4]} />
+                <meshStandardMaterial color="#e8e0c8" roughness={0.6} />
+              </mesh>
+            ))}
+            <mesh position={[0.3, 0.32, -0.1]}>
+              <sphereGeometry args={[0.09, 8, 8]} />
+              <meshBasicMaterial color={GLOW[look]} toneMapped={false} />
+            </mesh>
+            <mesh position={[-0.34, -0.5, -0.05]}>
+              <sphereGeometry args={[0.06, 8, 8]} />
+              <meshBasicMaterial color={GLOW[look]} toneMapped={false} />
+            </mesh>
+          </group>
+        )}
         {kind === 'brute' ? (
           // furnace maw
           <mesh position={[0, 0.9, 0.5]}>
@@ -694,6 +715,7 @@ function BeastMesh({ ally }: { ally: Ally }) {
 }
 
 const HOVER: Partial<Record<SpiritKind, number>> = { hawk: 2.6, roc: 3, koi: 1.3 };
+const PACK: SpiritKind[] = ['wolf', 'serpent', 'bear'];
 const SPIRIT_SCALE: Partial<Record<SpiritKind, number>> = { roc: 2, elephant: 1.3 };
 
 /**
@@ -902,10 +924,652 @@ function PoolMesh({ pool }: { pool: Pool }) {
   );
 }
 
-/** A fellow hunter walking with the player: their full model, turned toward where they are going. */
+/** Shared motion for the creatures below: stand at the foe, face the hunter, rise from the ground, arc through a leap. */
+function useCreature(foe: Foe, root: React.RefObject<Group | null>, each?: (t: number, winding: boolean) => void) {
+  useFrame(({ clock }) => {
+    const g = root.current;
+    if (!g) return;
+    const t = clock.elapsedTime + foe.id * 1.3;
+    const air = foe.state === 'leap' ? Math.sin(Math.PI * Math.min(1, 1 - foe.timer / 0.8)) * 4.5 : 0;
+    g.position.set(foe.x, (foe.state === 'rise' ? -foe.timer * 2.4 : 0) + air, foe.z);
+    g.rotation.y = Math.atan2(player.x - foe.x, player.z - foe.z);
+    g.rotation.z = foe.state === 'stun' ? Math.sin(t * 20) * 0.08 : 0;
+    each?.(t, foe.state === 'windup' || foe.state === 'cast' || foe.state === 'slam' || foe.state === 'leap');
+  });
+}
+
+const TOOTH = <meshStandardMaterial color="#e9e2c6" roughness={0.5} />;
+
+/** Ağız: nothing but a gaping mouth, with tiny hands and stubby legs. It hops more than it walks. */
+function MawMesh({ foe }: { foe: Foe }) {
+  const root = useRef<Group>(null);
+  const jaw = useRef<Group>(null);
+  const lid = useRef<Group>(null);
+  useCreature(foe, root, (t, winding) => {
+    const open = winding ? 1.25 : 0.75 + Math.sin(t * 3) * 0.12;
+    if (lid.current) lid.current.rotation.x = -open;
+    if (jaw.current) jaw.current.rotation.x = open * 0.25;
+  });
+  const flesh = <meshStandardMaterial color="#3a1626" emissive="#ff3a6a" emissiveIntensity={foe.flash > 0 ? 2.5 : 0.12} roughness={0.8} flatShading side={2} />;
+  const ring = (y: number, flip: boolean) =>
+    Array.from({ length: 11 }, (_, i) => {
+      const a = (-0.5 + i / 10) * Math.PI * 0.95;
+      return (
+        <mesh key={i} position={[Math.sin(a) * 0.84, y, Math.cos(a) * 0.84]} rotation={[flip ? Math.PI : 0, 0, 0]}>
+          <coneGeometry args={[0.07, 0.3 + (i % 3) * 0.12, 4]} />
+          {TOOTH}
+        </mesh>
+      );
+    });
+  return (
+    <group ref={root}>
+      <group scale={1.35} position={[0, 0.55, 0]}>
+        <group ref={jaw} position={[0, 0.8, -0.3]}>
+          <group position={[0, 0, 0.3]}>
+            <mesh castShadow>
+              <sphereGeometry args={[0.9, 14, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2]} />
+              {flesh}
+            </mesh>
+            {ring(0.12, false)}
+            {/* the tongue */}
+            <mesh position={[0, -0.2, 0.35]} rotation={[0.3, 0, 0]} scale={[1, 0.35, 1.6]}>
+              <sphereGeometry args={[0.35, 10, 8]} />
+              <meshStandardMaterial color="#c2304e" emissive="#ff2d55" emissiveIntensity={0.5} roughness={0.4} />
+            </mesh>
+          </group>
+        </group>
+        <group ref={lid} position={[0, 0.8, -0.6]}>
+          <group position={[0, 0, 0.6]}>
+            <mesh castShadow>
+              <sphereGeometry args={[0.9, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2]} />
+              {flesh}
+            </mesh>
+            {ring(-0.12, true)}
+            {/* too many small eyes */}
+            {[-0.45, -0.15, 0.2, 0.5].map((x, i) => (
+              <mesh key={x} position={[x, 0.62 - Math.abs(x) * 0.5, 0.45 + (i % 2) * 0.12]}>
+                <sphereGeometry args={[0.07 + (i % 2) * 0.04, 8, 8]} />
+                <meshBasicMaterial color="#fff36a" toneMapped={false} />
+              </mesh>
+            ))}
+          </group>
+        </group>
+        {/* tiny useless hands */}
+        {[-1, 1].map((side) => (
+          <mesh key={side} position={[side * 0.92, 0.6, 0.2]} rotation={[0.6, 0, side * -0.9]}>
+            <cylinderGeometry args={[0.035, 0.05, 0.4, 5]} />
+            {flesh}
+          </mesh>
+        ))}
+        {/* stubby legs */}
+        {[-1, 1].map((side) => (
+          <mesh key={side} position={[side * 0.4, -0.18, 0]}>
+            <cylinderGeometry args={[0.16, 0.22, 0.5, 6]} />
+            {flesh}
+          </mesh>
+        ))}
+      </group>
+      <HealthBar foe={foe} y={3.4} color="#ff3a6a" root={root} />
+    </group>
+  );
+}
+
+/** Sırık: twice a person's height, stick-thin, arms hanging past its knees. */
+function LankMesh({ foe }: { foe: Foe }) {
+  const root = useRef<Group>(null);
+  const armL = useRef<Group>(null);
+  const armR = useRef<Group>(null);
+  const top = useRef<Group>(null);
+  useCreature(foe, root, (t, winding) => {
+    if (armL.current) armL.current.rotation.x = winding ? -1.7 : Math.sin(t * 2.4) * 0.3;
+    if (armR.current) armR.current.rotation.x = winding ? -1.7 : -Math.sin(t * 2.4) * 0.3;
+    if (top.current) top.current.rotation.x = 0.28 + Math.sin(t * 1.3) * 0.06;
+  });
+  const hide = <meshStandardMaterial color="#c9c2b4" emissive="#7dffcf" emissiveIntensity={foe.flash > 0 ? 2.5 : 0.08} roughness={0.9} flatShading />;
+  return (
+    <group ref={root}>
+      {[-0.22, 0.22].map((x) => (
+        <mesh key={x} position={[x, 1.15, 0]} castShadow>
+          <cylinderGeometry args={[0.07, 0.1, 2.3, 6]} />
+          {hide}
+        </mesh>
+      ))}
+      <group ref={top} position={[0, 2.3, 0]}>
+        {/* ribs showing through a narrow chest */}
+        <mesh position={[0, 0.75, 0]} castShadow>
+          <cylinderGeometry args={[0.2, 0.3, 1.5, 7]} />
+          {hide}
+        </mesh>
+        {[0.4, 0.65, 0.9, 1.15].map((y) => (
+          <mesh key={y} position={[0, y, 0.02]} rotation={[Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[0.27, 0.025, 4, 10]} />
+            <meshStandardMaterial color="#6a6458" roughness={1} />
+          </mesh>
+        ))}
+        {/* a small head, split by a mouth that runs top to bottom */}
+        <group position={[0, 1.85, 0.12]}>
+          <mesh castShadow scale={[0.8, 1.25, 0.9]}>
+            <sphereGeometry args={[0.3, 10, 8]} />
+            {hide}
+          </mesh>
+          <mesh position={[0, -0.02, 0.26]} scale={[0.25, 1, 0.3]}>
+            <sphereGeometry args={[0.3, 8, 8]} />
+            <meshBasicMaterial color="#1a0508" />
+          </mesh>
+          {[-0.2, -0.08, 0.04, 0.16].map((y, i) => (
+            <mesh key={y} position={[i % 2 ? 0.07 : -0.07, y, 0.3]} rotation={[0, 0, i % 2 ? Math.PI / 2 : -Math.PI / 2]}>
+              <coneGeometry args={[0.025, 0.12, 4]} />
+              {TOOTH}
+            </mesh>
+          ))}
+          <mesh position={[0.17, 0.2, 0.2]}>
+            <sphereGeometry args={[0.07, 8, 8]} />
+            <meshBasicMaterial color="#7dffcf" toneMapped={false} />
+          </mesh>
+        </group>
+        {[
+          [armL, -1],
+          [armR, 1],
+        ].map(([ref, side]) => (
+          <group key={side as number} ref={ref as React.RefObject<Group | null>} position={[(side as number) * 0.36, 1.4, 0]}>
+            <mesh position={[0, -1.4, 0]} castShadow>
+              <cylinderGeometry args={[0.045, 0.07, 2.8, 5]} />
+              {hide}
+            </mesh>
+            {[-0.08, 0, 0.08].map((x) => (
+              <mesh key={x} position={[x, -2.95, 0.03]} rotation={[Math.PI, 0, 0]}>
+                <coneGeometry args={[0.03, 0.4, 4]} />
+                <meshStandardMaterial color="#2a2a2a" roughness={0.4} />
+              </mesh>
+            ))}
+          </group>
+        ))}
+      </group>
+      <HealthBar foe={foe} y={4.9} color="#7dffcf" root={root} />
+    </group>
+  );
+}
+
+/** Çark: a blight grown round old machinery. Riveted plates, a turning gear, one red lens, flesh bulging at the seams. */
+function GolemMesh({ foe }: { foe: Foe }) {
+  const root = useRef<Group>(null);
+  const gear = useRef<Group>(null);
+  const armL = useRef<Mesh>(null);
+  const armR = useRef<Mesh>(null);
+  useCreature(foe, root, (t, winding) => {
+    if (gear.current) gear.current.rotation.z = t * (winding ? 9 : 2);
+    if (armL.current) armL.current.rotation.x = winding ? -1.6 : Math.sin(t * 3) * 0.2;
+    if (armR.current) armR.current.rotation.x = winding ? -1.6 : -Math.sin(t * 3) * 0.2;
+  });
+  const plate = <meshStandardMaterial color="#4a4640" emissive="#ff5a2a" emissiveIntensity={foe.flash > 0 ? 2 : 0.05} roughness={0.7} metalness={0.25} flatShading />;
+  const meat = <meshStandardMaterial color="#5a1a3a" emissive="#ff2d7a" emissiveIntensity={0.35} roughness={0.7} />;
+  return (
+    <group ref={root}>
+      <group scale={1.25}>
+        {[-0.38, 0.38].map((x) => (
+          <mesh key={x} position={[x, 0.45, 0]} castShadow>
+            <boxGeometry args={[0.34, 0.9, 0.4]} />
+            {plate}
+          </mesh>
+        ))}
+        <mesh position={[0, 1.45, 0]} castShadow>
+          <boxGeometry args={[1.3, 1.2, 0.85]} />
+          {plate}
+        </mesh>
+        {/* flesh pushing out between the plates */}
+        {[
+          [0.5, 1.0, 0.4],
+          [-0.55, 1.6, 0.35],
+          [0.1, 0.85, 0.42],
+          [-0.2, 2.05, 0.2],
+        ].map(([x, y, z], i) => (
+          <mesh key={i} position={[x!, y!, z!]}>
+            <sphereGeometry args={[0.16 + (i % 2) * 0.07, 8, 8]} />
+            {meat}
+          </mesh>
+        ))}
+        {/* rivets */}
+        {[-0.5, 0, 0.5].flatMap((x) => [1.05, 1.85].map((y) => (
+          <mesh key={`${x}${y}`} position={[x, y, 0.44]}>
+            <sphereGeometry args={[0.05, 6, 6]} />
+            <meshStandardMaterial color="#8a8278" metalness={0.9} roughness={0.3} />
+          </mesh>
+        )))}
+        {/* the lens */}
+        <mesh position={[0, 2.3, 0.1]} castShadow>
+          <boxGeometry args={[0.6, 0.45, 0.55]} />
+          {plate}
+        </mesh>
+        <mesh position={[0, 2.3, 0.4]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.13, 0.13, 0.08, 12]} />
+          <meshBasicMaterial color="#ff3a2a" toneMapped={false} />
+        </mesh>
+        {/* the gear on its back, and two pipes */}
+        <group ref={gear} position={[0, 1.5, -0.5]}>
+          <mesh>
+            <torusGeometry args={[0.5, 0.09, 6, 14]} />
+            <meshStandardMaterial color="#8a6a3a" metalness={0.8} roughness={0.4} />
+          </mesh>
+          {Array.from({ length: 8 }, (_, i) => (
+            <mesh key={i} position={[Math.cos((i / 8) * Math.PI * 2) * 0.62, Math.sin((i / 8) * Math.PI * 2) * 0.62, 0]} rotation={[0, 0, (i / 8) * Math.PI * 2]}>
+              <boxGeometry args={[0.16, 0.14, 0.12]} />
+              <meshStandardMaterial color="#8a6a3a" metalness={0.8} roughness={0.4} />
+            </mesh>
+          ))}
+        </group>
+        {[-0.45, 0.45].map((x) => (
+          <mesh key={x} position={[x, 2.35, -0.35]}>
+            <cylinderGeometry args={[0.07, 0.07, 0.7, 6]} />
+            <meshStandardMaterial color="#2a2826" metalness={0.8} roughness={0.5} />
+          </mesh>
+        ))}
+        {[
+          [armL, -1],
+          [armR, 1],
+        ].map(([ref, side]) => (
+          <mesh key={side as number} ref={ref as React.RefObject<Mesh | null>} position={[(side as number) * 0.85, 1.75, 0]}>
+            <boxGeometry args={[0.3, 0.3, 0.3]} />
+            {plate}
+            <mesh position={[0, -0.6, 0]}>
+              <cylinderGeometry args={[0.09, 0.09, 1, 6]} />
+              <meshStandardMaterial color="#9a9488" metalness={0.9} roughness={0.25} />
+            </mesh>
+            <mesh position={[0, -1.25, 0]}>
+              <boxGeometry args={[0.42, 0.5, 0.42]} />
+              {plate}
+            </mesh>
+          </mesh>
+        ))}
+      </group>
+      <SlamRing foe={foe} />
+      <HealthBar foe={foe} y={3.8} color="#ff5a2a" root={root} />
+    </group>
+  );
+}
+
+type Titan = 'hrimm' | 'morrow' | 'aurel';
+
+/** The body of one of the three later great blights; also worn, smaller, when one walks with the team. */
+function TitanBody({ kind, flash, t0 }: { kind: Titan; flash: boolean; t0: number }) {
+  const spin = useRef<Group>(null);
+  const sway = useRef<Group>(null);
+  const accent = bosses[kind].accent;
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime + t0;
+    if (spin.current) spin.current.rotation.y = t * 0.7;
+    if (sway.current) {
+      sway.current.position.y = kind === 'aurel' ? 0.8 + Math.sin(t * 1.6) * 0.3 : Math.sin(t * 1.2) * 0.06;
+      sway.current.rotation.z = Math.sin(t * 0.9) * 0.04;
+    }
+  });
+  const glow = flash ? 2.5 : 0.5;
+  if (kind === 'hrimm') {
+    const ice = <meshStandardMaterial color="#cfeeff" emissive={accent} emissiveIntensity={glow} roughness={0.12} metalness={0.4} flatShading transparent opacity={0.92} />;
+    return (
+      <group ref={sway}>
+        {[-0.5, 0.5].map((x) => (
+          <mesh key={x} position={[x, 1.1, 0]} castShadow>
+            <coneGeometry args={[0.42, 2.4, 5]} />
+            {ice}
+          </mesh>
+        ))}
+        <mesh position={[0, 3.1, 0]} scale={[1.3, 1.6, 0.9]} castShadow>
+          <octahedronGeometry args={[1, 0]} />
+          {ice}
+        </mesh>
+        {/* a cloak of icicles */}
+        {Array.from({ length: 9 }, (_, i) => (
+          <mesh key={i} position={[Math.cos((i / 8) * Math.PI) * 1.25, 2.6, -0.2 - Math.sin((i / 8) * Math.PI) * 0.8]} rotation={[Math.PI, 0, 0]}>
+            <coneGeometry args={[0.16, 1.6 + (i % 3) * 0.5, 4]} />
+            {ice}
+          </mesh>
+        ))}
+        {/* a frozen ram's skull, horns swept back */}
+        <mesh position={[0, 4.9, 0.25]} scale={[0.8, 1, 1.2]} castShadow>
+          <dodecahedronGeometry args={[0.5, 0]} />
+          <meshStandardMaterial color="#e8e4d8" roughness={0.7} flatShading />
+        </mesh>
+        {[-1, 1].map((side) => (
+          <mesh key={side} position={[side * 0.55, 5.05, -0.05]} rotation={[0.3, 0, side * 0.5]}>
+            <torusGeometry args={[0.42, 0.1, 5, 10, Math.PI * 1.3]} />
+            <meshStandardMaterial color="#b9b3a2" roughness={0.8} flatShading />
+          </mesh>
+        ))}
+        {[-0.18, 0.18].map((x) => (
+          <mesh key={x} position={[x, 4.95, 0.72]}>
+            <sphereGeometry args={[0.08, 8, 8]} />
+            <meshBasicMaterial color={accent} toneMapped={false} />
+          </mesh>
+        ))}
+        {/* the shepherd's crook */}
+        <group position={[1.7, 0, 0.4]}>
+          <mesh position={[0, 2.9, 0]}>
+            <cylinderGeometry args={[0.07, 0.09, 5.8, 6]} />
+            <meshStandardMaterial color="#5a6a78" roughness={0.6} />
+          </mesh>
+          <mesh position={[-0.35, 5.8, 0]} rotation={[0, 0, 0]}>
+            <torusGeometry args={[0.35, 0.07, 5, 10, Math.PI]} />
+            <meshStandardMaterial color="#cfeeff" emissive={accent} emissiveIntensity={1} />
+          </mesh>
+        </group>
+      </group>
+    );
+  }
+  if (kind === 'morrow') {
+    const drowned = <meshStandardMaterial color="#1f3a36" emissive={accent} emissiveIntensity={glow * 0.5} roughness={0.25} metalness={0.2} flatShading />;
+    return (
+      <group ref={sway}>
+        {/* a bloated body that has been under too long */}
+        <mesh position={[0, 2.4, 0]} scale={[1.25, 1.45, 1.1]} castShadow>
+          <icosahedronGeometry args={[1.3, 1]} />
+          {drowned}
+        </mesh>
+        <mesh position={[0, 4.6, 0.3]} scale={[1, 0.85, 1]} castShadow>
+          <icosahedronGeometry args={[0.7, 1]} />
+          {drowned}
+        </mesh>
+        {/* hollow eyes and a slack jaw */}
+        {[-0.28, 0.28].map((x) => (
+          <mesh key={x} position={[x, 4.75, 0.88]}>
+            <sphereGeometry args={[0.14, 10, 10]} />
+            <meshBasicMaterial color={accent} toneMapped={false} />
+          </mesh>
+        ))}
+        <mesh position={[0, 4.3, 0.85]} scale={[1, 1.5, 0.5]}>
+          <sphereGeometry args={[0.24, 10, 8]} />
+          <meshBasicMaterial color="#03100e" />
+        </mesh>
+        {/* too many arms, hanging like weed */}
+        <group ref={spin} position={[0, 3.2, 0]}>
+          {Array.from({ length: 8 }, (_, i) => {
+            const a = (i / 8) * Math.PI * 2;
+            return (
+              <group key={i} position={[Math.cos(a) * 1.5, 0, Math.sin(a) * 1.3]} rotation={[0, -a, 0.35]}>
+                <mesh position={[0.3, -1.1, 0]}>
+                  <cylinderGeometry args={[0.1, 0.05, 2.6 + (i % 3) * 0.5, 5]} />
+                  {drowned}
+                </mesh>
+              </group>
+            );
+          })}
+        </group>
+        {/* the rusted badges of the first hunters */}
+        {[-0.7, 0, 0.7].map((x, i) => (
+          <mesh key={x} position={[x, 2.6 + i * 0.3, 1.45 - Math.abs(x) * 0.3]}>
+            <cylinderGeometry args={[0.16, 0.16, 0.04, 6]} />
+            <meshStandardMaterial color="#8a5a2a" metalness={0.8} roughness={0.5} />
+          </mesh>
+        ))}
+        {[-0.6, 0.6].map((x) => (
+          <mesh key={x} position={[x, 0.55, 0]}>
+            <cylinderGeometry args={[0.4, 0.55, 1.1, 7]} />
+            {drowned}
+          </mesh>
+        ))}
+      </group>
+    );
+  }
+  const robe = <meshStandardMaterial color="#f4ecd4" emissive={accent} emissiveIntensity={glow * 0.6} roughness={0.5} flatShading />;
+  return (
+    <group ref={sway}>
+      {/* Aurel floats: a long robe with nothing under it */}
+      <mesh position={[0, 2.3, 0]} castShadow>
+        <coneGeometry args={[1.2, 4.6, 8, 1, true]} />
+        {robe}
+      </mesh>
+      <mesh position={[0, 4.9, 0]} castShadow>
+        <sphereGeometry args={[0.5, 12, 10]} />
+        <meshStandardMaterial color="#1a1626" roughness={0.4} />
+      </mesh>
+      {/* a blank mask with one vertical eye, and antlers */}
+      <mesh position={[0, 4.9, 0.42]} scale={[0.75, 1, 0.3]}>
+        <sphereGeometry args={[0.46, 12, 10]} />
+        <meshStandardMaterial color="#fff8e4" roughness={0.3} />
+      </mesh>
+      <mesh position={[0, 4.95, 0.58]} scale={[0.3, 1, 0.3]}>
+        <sphereGeometry args={[0.2, 8, 8]} />
+        <meshBasicMaterial color={accent} toneMapped={false} />
+      </mesh>
+      {[-1, 1].map((side) => (
+        <group key={side} position={[side * 0.3, 5.3, 0]} rotation={[0, 0, side * -0.5]}>
+          <mesh position={[0, 0.5, 0]}>
+            <cylinderGeometry args={[0.03, 0.06, 1.1, 5]} />
+            {robe}
+          </mesh>
+          <mesh position={[side * 0.2, 0.75, 0]} rotation={[0, 0, side * -0.9]}>
+            <cylinderGeometry args={[0.02, 0.04, 0.6, 5]} />
+            {robe}
+          </mesh>
+        </group>
+      ))}
+      {/* six blades of light for wings */}
+      {[-1, 1].flatMap((side) =>
+        [0, 1, 2].map((i) => (
+          <mesh key={`${side}${i}`} position={[side * (1.3 + i * 0.5), 3.9 + i * 0.6, -0.4]} rotation={[0, 0, side * (-0.5 - i * 0.3)]}>
+            <boxGeometry args={[0.16, 2.2 + i * 0.3, 0.05]} />
+            <meshBasicMaterial color={accent} transparent opacity={0.8} toneMapped={false} />
+          </mesh>
+        )),
+      )}
+      {/* the lanterns of the spirits it keeps */}
+      <group ref={spin} position={[0, 3.2, 0]}>
+        {Array.from({ length: 6 }, (_, i) => (
+          <mesh key={i} position={[Math.cos((i / 6) * Math.PI * 2) * 2.2, Math.sin(i * 2) * 0.5, Math.sin((i / 6) * Math.PI * 2) * 2.2]}>
+            <octahedronGeometry args={[0.2, 0]} />
+            <meshBasicMaterial color="#fff2c4" toneMapped={false} />
+          </mesh>
+        ))}
+      </group>
+    </group>
+  );
+}
+
+function TitanMesh({ foe }: { foe: Foe & { kind: Titan } }) {
+  const root = useRef<Group>(null);
+  useCreature(foe, root);
+  const accent = bosses[foe.kind].accent;
+  return (
+    <group ref={root}>
+      <group scale={1.15}>
+        <TitanBody kind={foe.kind} flash={foe.flash > 0} t0={foe.id} />
+      </group>
+      <SlamRing foe={foe} />
+      <pointLight position={[0, 4, 1]} color={accent} intensity={40} distance={22} />
+    </group>
+  );
+}
+
+/** Kemik Kurdu, Düğüm Yılanı and Taş Ayısı: spirits that look half like the blights they hunt. */
+function PackMesh({ kind, at, ally, foe }: { kind: SpiritKind; at: { x: number; z: number }; ally?: Ally; foe?: Foe }) {
+  const root = useRef<Group>(null);
+  const parts = useRef<(Group | null)[]>([]);
+  const m = useRef({ x: at.x, z: at.z, yaw: 0, strikes: ally?.strikes ?? 0, act: 0 });
+  const color = foe ? '#ff4a5a' : getSpirit(kind).color;
+  const grow = useGameStore((st) => spiritGrowth(st.progress.level)) ** 0.6;
+  useFrame(({ clock }, dt) => {
+    const g = root.current;
+    if (!g) return;
+    const t = clock.elapsedTime + (ally?.id ?? foe?.id ?? 0);
+    const s = m.current;
+    const moved = Math.hypot(at.x - s.x, at.z - s.z);
+    if (foe) s.yaw = Math.atan2(player.x - at.x, player.z - at.z);
+    else if (moved > 0.002) s.yaw = Math.atan2(at.x - s.x, at.z - s.z);
+    s.x = at.x;
+    s.z = at.z;
+    if (ally && ally.strikes !== s.strikes) {
+      s.strikes = ally.strikes;
+      s.act = 0.3;
+    }
+    if (foe && (foe.state === 'windup' || foe.state === 'cast')) s.act = 0.2;
+    s.act = Math.max(0, s.act - dt);
+    g.position.set(at.x, foe?.state === 'rise' ? -foe.timer * 2 : 0, at.z);
+    g.rotation.y = s.yaw;
+    g.scale.setScalar((ally ? grow : 1.2) * (1 + s.act * 0.5));
+    const pace = moved > 0.002 || foe ? 1 : 0.2;
+    parts.current.forEach((part, i) => {
+      if (!part) return;
+      if (kind === 'serpent') {
+        part.position.x = Math.sin(t * 5 - i * 0.8) * 0.25;
+        part.position.y = 0.3 + (i === 0 ? 0.5 + s.act * 2 : 0);
+      } else part.rotation.x = Math.sin(t * (kind === 'wolf' ? 14 : 6) + i * Math.PI) * 0.6 * pace;
+    });
+  });
+  const skin = <meshStandardMaterial color={foe ? '#2a0a12' : '#161226'} emissive={color} emissiveIntensity={foe?.flash ? 2 : 0.7} roughness={0.6} flatShading />;
+  const bone = <meshStandardMaterial color="#e8e2d0" emissive={color} emissiveIntensity={0.25} roughness={0.6} flatShading />;
+  const eye = <meshBasicMaterial color={color} toneMapped={false} />;
+  const part = (i: number) => (el: Group | null) => void (parts.current[i] = el);
+  return (
+    <group ref={root}>
+      {kind === 'wolf' && (
+        <group position={[0, 0.85, 0]}>
+          {/* a spine and bare ribs */}
+          <mesh rotation={[Math.PI / 2, 0, 0]}>
+            <cylinderGeometry args={[0.07, 0.09, 1.5, 6]} />
+            {bone}
+          </mesh>
+          {[-0.4, -0.15, 0.1, 0.35].map((z) => (
+            <mesh key={z} position={[0, -0.12, z]}>
+              <torusGeometry args={[0.24, 0.03, 4, 10, Math.PI * 1.5]} />
+              {bone}
+            </mesh>
+          ))}
+          <mesh position={[0, -0.1, 0]} scale={[0.5, 0.5, 1.3]}>
+            <sphereGeometry args={[0.4, 8, 8]} />
+            {skin}
+          </mesh>
+          {/* skull with a long jaw */}
+          <mesh position={[0, 0.22, 0.95]} scale={[0.7, 0.7, 1.3]}>
+            <dodecahedronGeometry args={[0.26, 0]} />
+            {bone}
+          </mesh>
+          <mesh position={[0, 0.06, 1.2]} rotation={[0.25, 0, 0]}>
+            <boxGeometry args={[0.2, 0.06, 0.45]} />
+            {bone}
+          </mesh>
+          {[-0.1, 0.1].map((x) => (
+            <mesh key={x} position={[x, 0.3, 1.12]}>
+              <sphereGeometry args={[0.05, 6, 6]} />
+              {eye}
+            </mesh>
+          ))}
+          {[-0.12, 0.12].map((x) => (
+            <mesh key={x} position={[x, 0.5, 0.85]}>
+              <coneGeometry args={[0.06, 0.22, 4]} />
+              {bone}
+            </mesh>
+          ))}
+          {[
+            [-0.2, 0.55],
+            [0.2, 0.55],
+            [-0.2, -0.55],
+            [0.2, -0.55],
+          ].map(([x, z], i) => (
+            <group key={i} ref={part(i)} position={[x!, -0.1, z!]}>
+              <mesh position={[0, -0.38, 0]}>
+                <cylinderGeometry args={[0.04, 0.03, 0.75, 5]} />
+                {bone}
+              </mesh>
+            </group>
+          ))}
+          <mesh position={[0, 0.15, -0.95]} rotation={[-0.9, 0, 0]}>
+            <coneGeometry args={[0.06, 0.6, 5]} />
+            {skin}
+          </mesh>
+        </group>
+      )}
+      {kind === 'serpent' && (
+        <>
+          {Array.from({ length: 9 }, (_, i) => (
+            <group key={i} ref={part(i)} position={[0, 0.3, 0.9 - i * 0.42]}>
+              <mesh scale={i === 0 ? [1.2, 0.8, 1.5] : 1}>
+                <sphereGeometry args={[0.3 - i * 0.022, 8, 8]} />
+                {skin}
+              </mesh>
+              {i === 0 && (
+                <>
+                  {[-0.14, 0.14].map((x) => (
+                    <mesh key={x} position={[x, 0.12, 0.3]}>
+                      <sphereGeometry args={[0.06, 6, 6]} />
+                      {eye}
+                    </mesh>
+                  ))}
+                  {[-0.1, 0.1].map((x) => (
+                    <mesh key={x} position={[x, -0.16, 0.38]} rotation={[Math.PI, 0, 0]}>
+                      <coneGeometry args={[0.03, 0.22, 4]} />
+                      {bone}
+                    </mesh>
+                  ))}
+                </>
+              )}
+              {i > 0 && i % 2 === 0 && (
+                <mesh position={[0, 0.28, 0]}>
+                  <coneGeometry args={[0.05, 0.25, 4]} />
+                  {eye}
+                </mesh>
+              )}
+            </group>
+          ))}
+        </>
+      )}
+      {kind === 'bear' && (
+        <group position={[0, 1, 0]} scale={1.25}>
+          <mesh scale={[1, 0.95, 1.35]} castShadow>
+            <dodecahedronGeometry args={[0.75, 0]} />
+            {skin}
+          </mesh>
+          {/* slabs of stone grown over its back */}
+          {[-0.4, 0, 0.4].map((z, i) => (
+            <mesh key={z} position={[0, 0.62, z]} rotation={[0.2 * (i - 1), 0.5 * i, 0]}>
+              <boxGeometry args={[0.9 - i * 0.15, 0.22, 0.5]} />
+              <meshStandardMaterial color="#6a665e" roughness={1} flatShading />
+            </mesh>
+          ))}
+          <mesh position={[0, 0.25, 1.05]} scale={[1, 0.9, 1.1]} castShadow>
+            <dodecahedronGeometry args={[0.42, 0]} />
+            {skin}
+          </mesh>
+          <mesh position={[0, 0.12, 1.45]}>
+            <boxGeometry args={[0.3, 0.22, 0.3]} />
+            {skin}
+          </mesh>
+          {[-0.17, 0.17].map((x) => (
+            <mesh key={x} position={[x, 0.38, 1.38]}>
+              <sphereGeometry args={[0.06, 6, 6]} />
+              {eye}
+            </mesh>
+          ))}
+          {[-0.3, 0.3].map((x) => (
+            <mesh key={x} position={[x, 0.62, 0.95]}>
+              <sphereGeometry args={[0.13, 6, 6]} />
+              {skin}
+            </mesh>
+          ))}
+          {[
+            [-0.45, 0.6],
+            [0.45, 0.6],
+            [-0.45, -0.6],
+            [0.45, -0.6],
+          ].map(([x, z], i) => (
+            <group key={i} ref={part(i)} position={[x!, -0.3, z!]}>
+              <mesh position={[0, -0.3, 0]}>
+                <cylinderGeometry args={[0.2, 0.24, 0.7, 6]} />
+                {skin}
+              </mesh>
+            </group>
+          ))}
+        </group>
+      )}
+      <pointLight position={[0, 1.2, 0]} color={color} intensity={5} distance={6} />
+    </group>
+  );
+}
+
+const BODIED = ['ren', 'victor', 'mira'];
+
+/** A member of the team: a fellow hunter, or a great blight talked round, walking beside the player. */
 function CompanionMesh({ ally }: { ally: Ally }) {
   const root = useRef<Group>(null);
-  const id = useGameStore((s) => s.companion);
+  const id = ally.who ?? '';
   const [attackSeq, setAttackSeq] = useState(0);
   const last = useRef({ x: ally.x, z: ally.z, strikes: ally.strikes });
   useFrame(() => {
@@ -915,39 +1579,60 @@ function CompanionMesh({ ally }: { ally: Ally }) {
     if (Math.hypot(ally.x - m.x, ally.z - m.z) > 0.002) g.rotation.y = Math.atan2(ally.x - m.x, ally.z - m.z);
     m.x = ally.x;
     m.z = ally.z;
-    g.position.set(ally.x, 0, ally.z);
+    // up on a peak they stand on the rock with the hunter
+    g.position.set(ally.x, player.y > 2 ? floorHeight(ally, player.y) : 0, ally.z);
     if (ally.strikes !== m.strikes) {
       m.strikes = ally.strikes;
       setAttackSeq((n) => n + 1);
     }
   });
-  if (id !== 'ren' && id !== 'victor' && id !== 'mira') return null;
+  const boss = id in bosses ? (id as BossKind) : null;
+  if (!boss && !BODIED.includes(id)) return null;
   return (
     <group ref={root}>
-      <Figure defId={id} accent={getHero(id).accent} position={[0, 0, 0]} facing={0} attackSeq={attackSeq} />
+      {boss === 'hrimm' || boss === 'morrow' || boss === 'aurel' ? (
+        <group scale={0.55}>
+          <TitanBody kind={boss} flash={false} t0={ally.id} />
+        </group>
+      ) : (
+        <Figure defId={id} accent={boss ? bosses[boss].accent : getHero(id as HeroId).accent} position={[0, 0, 0]} facing={0} scale={boss ? 1.25 : 1} attackSeq={attackSeq} />
+      )}
+      {/* a green mark: this one is on your side */}
+      <mesh position={[0, boss ? 3.6 : 2.5, 0]} rotation={[Math.PI, 0, 0]}>
+        <coneGeometry args={[0.14, 0.3, 4]} />
+        <meshBasicMaterial color="#5dffa0" toneMapped={false} />
+      </mesh>
     </group>
   );
 }
 
-/** The hunters who live in Sisli Köy, waiting to be spoken to. Whoever is travelling with the player is not here. */
+/** The people of the school, up on the mountain: the teacher, and the hunters who are not in the team. */
 function VillageHunters() {
   const hero = useGameStore((s) => s.progress.hero);
-  const companion = useGameStore((s) => s.companion);
+  const team = useGameStore((s) => s.team);
+  const waiting = useGameStore((s) => s.jobs);
   return (
-    <>
+    <group position={[0, SCHOOL_PEAK.h, 0]}>
+      <group position={[TEACHER.x, 0, TEACHER.z]}>
+        <Figure defId="teacher" accent="#b03a2e" position={[0, 0, 0]} facing={TEACHER.facing} scale={1.15} />
+        <mesh position={[0, 3, 0]} rotation={[Math.PI, 0, 0]}>
+          <coneGeometry args={[0.18, 0.4, 4]} />
+          <meshBasicMaterial color="#ffd76a" toneMapped={false} />
+        </mesh>
+      </group>
       {villageHunters(hero)
-        .filter((n) => n.id !== companion)
+        .filter((n) => !team.includes(n.id))
         .map((n) => (
           <group key={n.id} position={[n.x, 0, n.z]}>
-            <Figure defId={n.id as 'ren' | 'victor' | 'mira'} accent={getHero(n.id).accent} position={[0, 0, 0]} facing={n.facing} />
-            {/* a marker so they can be found from across the square */}
+            <Figure defId={n.id} accent={getHero(n.id).accent} position={[0, 0, 0]} facing={n.facing} />
+            {/* a marker so they can be found from across the yard; gold while they still have a task */}
             <mesh position={[0, 2.6, 0]} rotation={[Math.PI, 0, 0]}>
               <coneGeometry args={[0.14, 0.3, 4]} />
-              <meshBasicMaterial color={getHero(n.id).accent} toneMapped={false} />
+              <meshBasicMaterial color={Object.keys(waiting).some((j) => j.startsWith(n.id) && waiting[j]!.claimed) ? getHero(n.id).accent : '#ffd76a'} toneMapped={false} />
             </mesh>
           </group>
         ))}
-    </>
+    </group>
   );
 }
 
@@ -962,17 +1647,37 @@ export function Blights() {
       <VillageHunters />
       {combat.foes.map((foe) =>
         foe.kind === 'wild' ? (
-          <SpiritMesh key={foe.id} kind={foe.spirit ?? 'hawk'} at={foe} foe={foe} />
+          PACK.includes(foe.spirit ?? 'hawk') ? (
+            <PackMesh key={foe.id} kind={foe.spirit!} at={foe} foe={foe} />
+          ) : (
+            <SpiritMesh key={foe.id} kind={foe.spirit ?? 'hawk'} at={foe} foe={foe} />
+          )
         ) : foe.kind === 'shade' || foe.kind === 'malgrim' ? (
           <HumanBlight key={foe.id} foe={foe} />
+        ) : foe.kind === 'hrimm' || foe.kind === 'morrow' || foe.kind === 'aurel' ? (
+          <TitanMesh key={foe.id} foe={foe as Foe & { kind: Titan }} />
         ) : isBoss(foe.kind) ? (
           <BossMesh key={foe.id} foe={foe as Foe & { kind: 'pyre' | 'vesper' }} />
+        ) : foe.kind === 'maw' ? (
+          <MawMesh key={foe.id} foe={foe} />
+        ) : foe.kind === 'lank' ? (
+          <LankMesh key={foe.id} foe={foe} />
+        ) : foe.kind === 'golem' ? (
+          <GolemMesh key={foe.id} foe={foe} />
         ) : (
           <BlightMesh key={foe.id} foe={foe as Foe & { kind: Lesser }} />
         ),
       )}
       {combat.allies.map((ally) =>
-        ally.kind === 'hunter' ? <CompanionMesh key={ally.id} ally={ally} /> : ally.kind === 'stag' ? <BeastMesh key={ally.id} ally={ally} /> : <SpiritMesh key={ally.id} kind={ally.kind} at={ally} ally={ally} />,
+        ally.kind === 'hunter' ? (
+          <CompanionMesh key={ally.id} ally={ally} />
+        ) : ally.kind === 'stag' ? (
+          <BeastMesh key={ally.id} ally={ally} />
+        ) : PACK.includes(ally.kind) ? (
+          <PackMesh key={ally.id} kind={ally.kind} at={ally} ally={ally} />
+        ) : (
+          <SpiritMesh key={ally.id} kind={ally.kind} at={ally} ally={ally} />
+        ),
       )}
       {combat.pools.map((pool) => (
         <PoolMesh key={pool.id} pool={pool} />

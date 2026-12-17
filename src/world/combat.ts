@@ -1,4 +1,4 @@
-import type { BossKind } from '../data/bosses';
+import { bosses, type BossKind } from '../data/bosses';
 import { getHero, type HeroId } from '../data/heroes';
 import { getOrb, type OrbKind } from '../data/orbs';
 import type { SpiritKind } from '../data/spirits';
@@ -11,7 +11,7 @@ import { damageScale, hasSkill, MAX_ESSENCE, maxHpAt, relicCount, skillScale, ty
 export type { BossKind };
 export type FoeKind = TrapFoe | BossKind;
 /** The great blights that end a hunt. */
-export const isBoss = (kind: FoeKind): kind is BossKind => kind === 'pyre' || kind === 'vesper' || kind === 'malgrim';
+export const isBoss = (kind: FoeKind): kind is BossKind => kind in bosses;
 /** Bosses and relic guardians: too heavy to throw, and they slam the ground. */
 export const isElite = (kind: FoeKind): boolean => isBoss(kind) || kind === 'shade';
 
@@ -40,6 +40,8 @@ interface FoeSpec {
   slam?: number;
   /** Its touch slows the hunter. */
   chill?: boolean;
+  /** Seconds between leaps onto the hunter, for blights that jump. */
+  leap?: number;
 }
 
 /** Switches that tests turn off to get the same pack out of a nest every time. */
@@ -52,6 +54,12 @@ export const FOES: Record<FoeKind, FoeSpec> = {
   stalker: { hp: 85, speed: 6.2, damage: 10, reach: 1.8, windup: 0.3, recover: 0.6, xp: 18, radius: 0.45, rank: '3' },
   spitter: { hp: 95, speed: 3, damage: 9, reach: 1.6, windup: 0.5, recover: 1, xp: 22, radius: 0.5, rank: '3', shot: 3 },
   bulwark: { hp: 520, speed: 2.2, damage: 24, reach: 2.4, windup: 0.9, recover: 1.3, xp: 60, radius: 1, rank: '2', slam: 9 },
+  // Ağız: a huge gaping mouth on stubby legs. Slow on foot, but it throws itself at the hunter.
+  maw: { hp: 300, speed: 1.8, damage: 22, reach: 2, windup: 0.7, recover: 1.2, xp: 55, radius: 0.9, rank: '2', leap: 4 },
+  // Sırık: twice a person's height, with arms that reach from far away.
+  lank: { hp: 240, speed: 3.4, damage: 18, reach: 4.2, windup: 0.65, recover: 0.9, xp: 50, radius: 0.6, rank: '2' },
+  // Çark: a blight grown around old machinery. Armoured, fires bolts, and stamps the ground.
+  golem: { hp: 480, speed: 2.4, damage: 20, reach: 2.2, windup: 0.8, recover: 1.1, xp: 70, radius: 0.9, rank: '1', shot: 2.4, slam: 10 },
   // elemental blights: one spits fire from a distance, the other slows whoever it touches
   ember: { hp: 240, speed: 3.2, damage: 14, reach: 1.9, windup: 0.6, recover: 1, xp: 45, radius: 0.6, rank: '2', shot: 2.6 },
   frost: { hp: 420, speed: 3, damage: 16, reach: 2.2, windup: 0.6, recover: 1, xp: 55, radius: 0.8, rank: '2', chill: true },
@@ -61,6 +69,9 @@ export const FOES: Record<FoeKind, FoeSpec> = {
   shade: { hp: 4600, speed: 4.6, damage: 14, reach: 2.6, windup: 0.5, recover: 1.1, xp: 180, radius: 0.8, rank: '1', slam: 6, shot: 4 },
   pyre: { hp: 5200, speed: 3.1, damage: 24, reach: 3.2, windup: 0.85, recover: 1, xp: 160, radius: 1.5, rank: 'Özel', slam: 7 },
   vesper: { hp: 7000, speed: 3.6, damage: 28, reach: 3.2, windup: 0.7, recover: 0.9, xp: 220, radius: 1.5, rank: 'Özel', slam: 7 },
+  hrimm: { hp: 9000, speed: 3.4, damage: 26, reach: 3.3, windup: 0.7, recover: 0.9, xp: 300, radius: 1.5, rank: 'Özel', slam: 6, shot: 4, chill: true },
+  morrow: { hp: 11000, speed: 3.8, damage: 27, reach: 3.3, windup: 0.65, recover: 0.9, xp: 380, radius: 1.5, rank: 'Özel', slam: 5.5, shot: 2.8 },
+  aurel: { hp: 13000, speed: 4.6, damage: 28, reach: 3.4, windup: 0.6, recover: 0.8, xp: 460, radius: 1.5, rank: 'Özel', slam: 5, shot: 2.6, leap: 7 },
   // the strongest blight of all
   malgrim: { hp: 16000, speed: 4.2, damage: 22, reach: 3.4, windup: 0.6, recover: 0.8, xp: 600, radius: 1.6, rank: 'Özel', slam: 5.5, shot: 3 },
 };
@@ -153,7 +164,6 @@ const ARENA_SELF_BURN = 2;
 /** Relics needed to take the strongest form, how long it lasts, and what it does. */
 export const FORM_RELICS = 4;
 export const FORM_TIME = 20;
-const FORM_COOLDOWN = 90;
 export const FORM_DAMAGE = 2;
 export const FORM_GUARD = 0.5;
 /** Lanet Formu: the lesser form anyone can take once a chest's seal has touched them. */
@@ -183,6 +193,8 @@ const STORM_RADIUS = 6;
 const BEAST_LIFE = 16;
 const ROC_LIFE = 90;
 
+const LEAP_TIME = 0.8;
+const LEAP_RADIUS = 2.6;
 const SLAM_WINDUP = 1.3;
 export const SLAM_RADIUS = 6;
 const SLAM_DAMAGE = 1.5;
@@ -216,7 +228,7 @@ const DROP_CHANCE = { scroll: 0.55, tonic: 0.2 };
 
 // ---------- State ----------
 
-export type FoeState = 'rise' | 'chase' | 'windup' | 'recover' | 'stun' | 'slam' | 'cast';
+export type FoeState = 'rise' | 'chase' | 'windup' | 'recover' | 'stun' | 'slam' | 'cast' | 'leap';
 
 export interface Foe extends Point {
   id: number;
@@ -240,6 +252,10 @@ export interface Foe extends Point {
   slamIn: number;
   /** Seconds until the next ranged shot, for blights that shoot. */
   shotIn: number;
+  /** Seconds until the next leap, and where the current one will land. */
+  leapIn?: number;
+  tx?: number;
+  tz?: number;
 }
 
 export interface Drop extends Point {
@@ -254,6 +270,8 @@ export const SCROLL_VALUE = { scroll: 1, rare: 3, epic: 6 } as const;
 export interface Ally extends Point {
   id: number;
   kind: SpiritKind | 'hunter';
+  /** Team members only: which hunter or recruited great blight this is. */
+  who?: string;
   /** Seconds left; Infinity for a companion. */
   life: number;
   /** Seconds until its next bite or blow. */
@@ -360,7 +378,7 @@ export type CombatEvent =
   | { type: 'summon'; x: number; z: number }
   | { type: 'freeze'; x: number; z: number; radius: number }
   | { type: 'mend'; amount: number }
-  | { type: 'form'; crowned: boolean }
+  | { type: 'form'; crowned: boolean; on: boolean }
   | { type: 'chill' }
   | { type: 'veil'; on: boolean }
   | { type: 'orb'; orb: OrbKind }
@@ -578,17 +596,17 @@ function perform(state: CombatState, progress: Progress, pose: PlayerPose, actio
   }
 
   if (action === 'form') {
+    // A form is worn for as long as the hunter likes: the same key takes it off again.
+    if (state.form > 0) {
+      state.form = 0;
+      return void events.push({ type: 'form', crowned: state.crowned, on: false });
+    }
     const crowned = relicCount(progress) >= FORM_RELICS;
     if (!crowned && !progress.cursed) return void events.push({ type: 'denied', skill: action, reason: 'Önce en az bir sandık açmalısın' });
-    if (state.formIn > 0) return void events.push({ type: 'denied', skill: action, reason: `${Math.ceil(state.formIn)} sn sonra hazır` });
     state.crowned = crowned;
-    state.form = crowned ? FORM_TIME : CURSE_TIME;
-    state.formIn = crowned ? FORM_COOLDOWN : 60;
-    if (crowned) {
-      state.essence = MAX_ESSENCE;
-      state.hp = maxHpAt(progress.level);
-    }
-    return void events.push({ type: 'form', crowned });
+    state.form = Infinity;
+    if (crowned) state.essence = MAX_ESSENCE;
+    return void events.push({ type: 'form', crowned, on: true });
   }
 
   if (state.guarding) return;
@@ -959,6 +977,7 @@ function stepFoes(state: CombatState, pose: PlayerPose, dt: number, events: Comb
     if (foe.state !== 'rise') {
       foe.slamIn -= dt;
       foe.shotIn -= dt;
+      foe.leapIn = (foe.leapIn ?? 0) - dt;
     }
 
     if (foe.state === 'slam') {
@@ -967,6 +986,17 @@ function stepFoes(state: CombatState, pose: PlayerPose, dt: number, events: Comb
         if (!safe && gap <= SLAM_RADIUS) hurtPlayer(state, foe.damage * SLAM_DAMAGE, events);
         foe.state = 'recover';
         foe.timer = spec.recover * 1.5;
+      }
+    } else if (foe.state === 'leap') {
+      // in the air: flies to where the hunter stood when it jumped
+      const left = Math.max(foe.timer, dt);
+      foe.x += (((foe.tx ?? foe.x) - foe.x) / left) * dt;
+      foe.z += (((foe.tz ?? foe.z) - foe.z) / left) * dt;
+      if (foe.timer === 0) {
+        events.push({ type: 'blast', x: foe.x, z: foe.z, radius: LEAP_RADIUS });
+        if (!safe && distance(foe, pose) <= LEAP_RADIUS) hurtPlayer(state, foe.damage * 1.4, events);
+        foe.state = 'recover';
+        foe.timer = spec.recover * 1.4;
       }
     } else if (foe.state === 'cast') {
       if (foe.timer === 0) {
@@ -993,6 +1023,13 @@ function stepFoes(state: CombatState, pose: PlayerPose, dt: number, events: Comb
         foe.timer = SLAM_WINDUP;
         foe.slamIn = spec.slam;
         events.push({ type: 'slamWarn', x: foe.x, z: foe.z, radius: SLAM_RADIUS, time: SLAM_WINDUP });
+      } else if (spec.leap && (foe.leapIn ?? 0) <= 0 && !safe && gap > spec.reach + 1.5 && gap <= 13) {
+        foe.state = 'leap';
+        foe.timer = LEAP_TIME;
+        foe.leapIn = spec.leap;
+        foe.tx = pose.x;
+        foe.tz = pose.z;
+        events.push({ type: 'slamWarn', x: pose.x, z: pose.z, radius: LEAP_RADIUS, time: LEAP_TIME });
       } else if (spec.shot && foe.shotIn <= 0 && !safe && gap > spec.reach + 1.5 && gap <= SHOT_RANGE) {
         foe.state = 'cast';
         foe.timer = SHOT_WINDUP;
@@ -1039,7 +1076,7 @@ function stepFoes(state: CombatState, pose: PlayerPose, dt: number, events: Comb
 function spring(state: CombatState, trap: TrapDef, level: number, events: CombatEvent[]): void {
   state.traps[trap.id] = { state: 'sprung', rearm: 0 };
   // Ordinary nests never hold quite the same pack twice: some of the usual blights are swapped for their kin.
-  const kin: Partial<Record<FoeKind, FoeKind[]>> = { imp: ['stalker', 'spitter'], brute: ['bulwark'], ember: ['frost', 'spitter'], frost: ['ember', 'stalker'] };
+  const kin: Partial<Record<FoeKind, FoeKind[]>> = { imp: ['stalker', 'spitter', 'lank'], brute: ['bulwark', 'maw', 'golem'], ember: ['frost', 'golem'], frost: ['ember', 'lank'] };
   const pack = (Object.entries(trap.pack) as [FoeKind, number][])
     .flatMap(([kind, count]) => Array<FoeKind>(count).fill(kind))
     .map((kind) => {
@@ -1165,11 +1202,14 @@ function stepTraps(state: CombatState, pose: PlayerPose, dt: number, events: Com
 
 /** How each kind of ally fights: speed, how far it strikes from, how often, and how hard. */
 const ALLY: Record<Ally['kind'], { speed: number; reach: number; every: number; damage: number }> = {
-  hunter: { speed: 6.5, reach: 1.6, every: 1.1, damage: 40 },
-  stag: { speed: 8, reach: 1.6, every: 0.8, damage: 26 },
-  hawk: { speed: 15, reach: 1.4, every: 0.45, damage: 15 },
-  frog: { speed: 5, reach: 10, every: 2.6, damage: 34 },
-  elephant: { speed: 4, reach: 15, every: 2, damage: 55 },
+  hunter: { speed: 6.5, reach: 1.8, every: 1.1, damage: 40 },
+  stag: { speed: 8, reach: 1.6, every: 0.8, damage: 36 },
+  hawk: { speed: 15, reach: 1.4, every: 0.45, damage: 21 },
+  frog: { speed: 5, reach: 10, every: 2.6, damage: 46 },
+  elephant: { speed: 4, reach: 15, every: 2, damage: 75 },
+  wolf: { speed: 12, reach: 1.5, every: 0.5, damage: 24 },
+  serpent: { speed: 6.5, reach: 2, every: 2.4, damage: 34 },
+  bear: { speed: 5.5, reach: 2.1, every: 1.4, damage: 95 },
   koi: { speed: 7, reach: 0, every: 1, damage: 0 },
   roc: { speed: 0, reach: 0, every: 1, damage: 0 },
 };
@@ -1191,7 +1231,7 @@ function stepAllies(state: CombatState, progress: Progress, pose: PlayerPose, dt
       ally.kind === 'koi'
         ? undefined
         : state.foes.filter((foe) => foe.hp > 0 && foe.state !== 'rise' && distance(foe, pose) <= 24).sort((a, b) => distance(a, ally) - distance(b, ally))[0];
-    const goal = target ?? { x: pose.x + Math.cos(ally.id) * 2.5, z: pose.z + Math.sin(ally.id) * 2.5 };
+    const goal = target ?? { x: pose.x + Math.cos(ally.id * 1.7) * 3, z: pose.z + Math.sin(ally.id * 1.7) * 3 };
     const gap = distance(ally, goal);
     const reach = target ? kit.reach + FOES[target.kind].radius : 0.6;
     if (ally.kind === 'koi' && state.hp > 0) state.hp = Math.min(maxHpAt(progress.level), state.hp + KOI_HEAL * spiritGrowth(progress.level) * dt);
@@ -1210,12 +1250,18 @@ function stepAllies(state: CombatState, progress: Progress, pose: PlayerPose, dt
         target.z += (ally.z - target.z) * pull;
         events.push({ type: 'pull', x: ally.x, z: ally.z });
         shove(target, ally, 0, 1);
+      } else if (ally.kind === 'serpent') {
+        // coils round the blight and holds it
+        shove(target, ally, 0, 2.4);
+      } else if (ally.kind === 'bear') {
+        shove(target, ally, 10, 0.8);
       } else if (ally.kind === 'elephant') {
         // a jet of water from far away throws the blight back
         events.push({ type: 'bolt', x: target.x, z: target.z });
         shove(target, ally, 9, 0.4);
       }
-      const grown = ally.kind === 'hunter' ? 1 : spiritGrowth(progress.level);
+      // a recruited great blight hits far harder than a fellow hunter
+      const grown = ally.kind === 'hunter' ? (ally.who && ally.who in bosses ? 2.2 : 1) * (1 + 0.1 * (progress.level - 1)) : spiritGrowth(progress.level);
       damageFoe(state, target, kit.damage * damageScale(progress, 'power') * grown, false, spec, events);
     }
     // a companion left far behind catches up at once

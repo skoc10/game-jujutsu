@@ -4,6 +4,7 @@ import { useLayoutEffect, useMemo, useRef } from 'react';
 import { CanvasTexture, Color, Object3D, RepeatWrapping, SRGBColorSpace, type AmbientLight, type DirectionalLight, type Group, type HemisphereLight, type InstancedMesh, type Mesh } from 'three';
 import { bosses } from '../../data/bosses';
 import { quests, type QuestItem, type QuestStage } from '../../data/quests';
+import { realms, type Realm } from '../../data/realms';
 import { player, useGameStore } from '../../store/gameStore';
 import {
   buildings,
@@ -12,6 +13,9 @@ import {
   graves,
   graveyard,
   hash,
+  ICE_PEAK,
+  SCHOOL_PEAK,
+  type Peak,
   PATH_HALF_WIDTH,
   paths,
   lived,
@@ -39,6 +43,12 @@ const WARD_COLOR = '#b58cff';
 const SKY = '#0c1420';
 
 /** Mossy forest floor, drawn once onto a canvas and tiled across the ground. */
+/** The face of the valley the current hunt takes place in. */
+function useRealm(): Realm {
+  const stage = useGameStore((s) => s.stage);
+  return realms[(quests[stage] ?? quests[quests.length - 1]!).realm];
+}
+
 function useGroundTexture() {
   return useMemo(() => {
     const size = 512;
@@ -66,12 +76,20 @@ const DIRT = '#4a4038';
 
 function Ground() {
   const moss = useGroundTexture();
+  const realm = useRealm();
   return (
     <>
       <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
         <planeGeometry args={[WORLD_HALF * 2 + 80, WORLD_HALF * 2 + 80]} />
-        <meshStandardMaterial map={moss} roughness={1} />
+        <meshStandardMaterial map={moss} roughness={1} emissive={realm.glow} emissiveIntensity={realm.tint} />
       </mesh>
+      {/* the Batık Sazlık: standing water over everything */}
+      {realm.id === 'marsh' && (
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.14, 0]}>
+          <planeGeometry args={[WORLD_HALF * 2 + 80, WORLD_HALF * 2 + 80]} />
+          <meshStandardMaterial color="#2f6f66" emissive="#0d3a36" emissiveIntensity={0.6} roughness={0.15} metalness={0.4} transparent opacity={0.72} />
+        </mesh>
+      )}
       {/* the trodden earth of the village */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[2, 0.015, 18]} receiveShadow>
         <circleGeometry args={[27, 40]} />
@@ -101,6 +119,7 @@ function Forest() {
   const trunks = useRef<InstancedMesh>(null);
   const lower = useRef<InstancedMesh>(null);
   const upper = useRef<InstancedMesh>(null);
+  const realm = useRealm();
   useLayoutEffect(() => {
     const dummy = new Object3D();
     const tint = new Color();
@@ -134,11 +153,11 @@ function Forest() {
       </instancedMesh>
       <instancedMesh ref={lower} args={[undefined, undefined, trees.length]} castShadow>
         <coneGeometry args={[2.3, 4.6, 7]} />
-        <meshStandardMaterial roughness={1} flatShading />
+        <meshStandardMaterial roughness={1} flatShading emissive={realm.glow} emissiveIntensity={realm.tint * 0.8} />
       </instancedMesh>
       <instancedMesh ref={upper} args={[undefined, undefined, trees.length]} castShadow>
         <coneGeometry args={[2.3, 4.6, 7]} />
-        <meshStandardMaterial roughness={1} flatShading />
+        <meshStandardMaterial roughness={1} flatShading emissive={realm.glow} emissiveIntensity={realm.tint * 0.8} />
       </instancedMesh>
     </>
   );
@@ -416,11 +435,13 @@ function Mountains() {
 /** Snow drifting down over the high ground at the edges of the valley. */
 function Snowfall() {
   const ref = useRef<Group>(null);
+  const realm = useRealm();
   useFrame(() => {
     if (!ref.current) return;
-    // follows the hunter, and only shows near the mountains
+    // follows the hunter; shows near the mountains, and everywhere in the Buz Diyarı
     ref.current.position.set(player.x, 0, player.z);
-    ref.current.visible = Math.max(Math.abs(player.x), Math.abs(player.z)) > WORLD_HALF - 45;
+    ref.current.visible = realm.snow || player.y > 8 || Math.max(Math.abs(player.x), Math.abs(player.z)) > WORLD_HALF - 45;
+    ref.current.position.y = player.y;
   });
   return (
     <group ref={ref}>
@@ -429,10 +450,111 @@ function Snowfall() {
   );
 }
 
+const ROCK = '#4b4f5e';
+const ICE = '#bfe6ff';
+
+/** A table of rock (or, in the Buz Diyarı, of ice) with its stair. Everything on top stands at `peak.h`. */
+function PeakMesh({ peak, icy, steps }: { peak: Peak; icy: boolean; steps: boolean }) {
+  const st = peak.stairs;
+  const w = peak.x1 - peak.x0;
+  const d = peak.z1 - peak.z0;
+  const dir = Math.sign(st.top - st.foot);
+  const count = Math.round(peak.h / 0.5);
+  const run = Math.abs(st.top - st.foot) / count;
+  const sw = st.x1 - st.x0;
+  const sx = (st.x0 + st.x1) / 2;
+  const body = icy ? ICE : ROCK;
+  return (
+    <>
+      <mesh position={[(peak.x0 + peak.x1) / 2, peak.h / 2, (peak.z0 + peak.z1) / 2]} castShadow receiveShadow>
+        <boxGeometry args={[w, peak.h, d]} />
+        <meshStandardMaterial color={body} roughness={icy ? 0.2 : 1} metalness={icy ? 0.3 : 0} emissive={icy ? '#5aa8d8' : '#000000'} emissiveIntensity={icy ? 0.35 : 0} flatShading />
+      </mesh>
+      {/* ledges of harder stone banding the cliff */}
+      {[0.3, 0.62].map((f) => (
+        <mesh key={f} position={[(peak.x0 + peak.x1) / 2, peak.h * f, (peak.z0 + peak.z1) / 2]}>
+          <boxGeometry args={[w + 0.5, 0.6, d + 0.5]} />
+          <meshStandardMaterial color={icy ? '#e8f6ff' : '#3a3e4c'} roughness={1} flatShading />
+        </mesh>
+      ))}
+      {/* the top: flagstones, or packed snow */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[(peak.x0 + peak.x1) / 2, peak.h + 0.02, (peak.z0 + peak.z1) / 2]} receiveShadow>
+        <planeGeometry args={[w, d]} />
+        <meshStandardMaterial color={icy ? '#f2f8ff' : steps ? '#8e8a80' : '#4a5a44'} roughness={1} />
+      </mesh>
+      {/* the way up */}
+      {Array.from({ length: count }, (_, i) => {
+        const top = (i + 0.75) * (peak.h / count);
+        return (
+          <mesh key={i} position={[sx, top / 2, st.foot + dir * (i + 0.5) * run]} castShadow receiveShadow>
+            <boxGeometry args={[sw, top, run + 0.02]} />
+            <meshStandardMaterial color={icy ? '#d6efff' : i % 2 ? '#7c7a74' : '#86847c'} roughness={icy ? 0.25 : 1} flatShading={!steps} />
+          </mesh>
+        );
+      })}
+      {icy &&
+        [0.15, 0.4, 0.7, 0.9].map((f, i) => (
+          <mesh key={f} position={[peak.x0 + w * f, peak.h + 3 + i, peak.z0 + d * (i % 2 ? 0.8 : 0.25)]}>
+            <coneGeometry args={[1.6, 6 + i * 2, 5]} />
+            <meshStandardMaterial color="#e2f4ff" emissive="#6ec0ff" emissiveIntensity={0.5} roughness={0.15} transparent opacity={0.85} flatShading />
+          </mesh>
+        ))}
+    </>
+  );
+}
+
+/** The two peaks one can climb: the school's mountain with its gated stair, and the eastern hill that freezes over. */
+function Peaks() {
+  const realm = useRealm();
+  const st = SCHOOL_PEAK.stairs;
+  const sx = (st.x0 + st.x1) / 2;
+  return (
+    <>
+      <PeakMesh peak={SCHOOL_PEAK} icy={false} steps />
+      <PeakMesh peak={ICE_PEAK} icy={realm.id === 'ice'} steps={false} />
+      {/* red gates over the stair, climbing with it */}
+      {[0.12, 0.38, 0.64, 0.9].map((f) => (
+        <group key={f} position={[sx, SCHOOL_PEAK.h * f, st.foot + (st.top - st.foot) * f]}>
+          {[-5.4, 5.4].map((x) => (
+            <mesh key={x} position={[x, 3.2 - SCHOOL_PEAK.h * f * 0.5, 0]} castShadow>
+              <cylinderGeometry args={[0.28, 0.32, 6.4 + SCHOOL_PEAK.h * f, 8]} />
+              <meshStandardMaterial color="#8a2b22" roughness={0.9} />
+            </mesh>
+          ))}
+          <mesh position={[0, 6.6, 0]} castShadow>
+            <boxGeometry args={[12.6, 0.5, 0.8]} />
+            <meshStandardMaterial color="#2a2f3d" roughness={1} />
+          </mesh>
+          <mesh position={[0, 5.7, 0]}>
+            <boxGeometry args={[11.4, 0.35, 0.5]} />
+            <meshStandardMaterial color="#8a2b22" roughness={0.9} />
+          </mesh>
+        </group>
+      ))}
+      {[0.25, 0.75].map((f) => (
+        <pointLight key={f} position={[sx, SCHOOL_PEAK.h * f + 4, st.foot + (st.top - st.foot) * f]} color="#ffcf8a" intensity={40} distance={26} />
+      ))}
+      {/* snow-capped crags behind the school */}
+      {[-70, -57, -44, -31, -18].map((x, i) => (
+        <group key={x} position={[x, SCHOOL_PEAK.h, 138]}>
+          <mesh position={[0, 9 + (i % 2) * 4, 0]} castShadow>
+            <coneGeometry args={[8, 18 + (i % 2) * 8, 6]} />
+            <meshStandardMaterial color={ROCK} roughness={1} flatShading />
+          </mesh>
+          <mesh position={[0, 15 + (i % 2) * 7.4, 0]}>
+            <coneGeometry args={[3.2, 7.2, 6]} />
+            <meshStandardMaterial color="#eef3ff" emissive="#8ea4d8" emissiveIntensity={0.35} roughness={0.9} flatShading />
+          </mesh>
+        </group>
+      ))}
+    </>
+  );
+}
+
 /** Cücesi Okulu: tiered roofs over the hall and wings, a gate with its name, lanterns along the yard. */
 function School() {
   return (
-    <>
+    <group position={[0, SCHOOL_PEAK.h, 0]}>
       {school.map((b, i) => (
         <group key={i} position={[b.x, 0, b.z]}>
           <mesh position={[0, b.h / 2, 0]} castShadow receiveShadow>
@@ -451,7 +573,7 @@ function School() {
           </mesh>
           {/* lit paper windows */}
           {i === 0 &&
-            [-9, -3, 3, 9].map((x) => (
+            [-14, -8.5, -3, 3, 8.5, 14].map((x) => (
               <mesh key={x} position={[x, 3.4, -b.d / 2 - 0.06]} rotation={[0, Math.PI, 0]}>
                 <planeGeometry args={[3, 3.4]} />
                 <meshBasicMaterial color="#ffd9a0" toneMapped={false} />
@@ -481,8 +603,8 @@ function School() {
         <pointLight position={[0, 4.5, 2]} color="#ffcf8a" intensity={30} distance={20} />
       </group>
       {/* training posts in the yard */}
-      {[-50, -44, -38].map((x) => (
-        <group key={x} position={[x, 0, 106]}>
+      {[-56, -50, -38, -32].map((x) => (
+        <group key={x} position={[x, 0, 116]}>
           <mesh position={[0, 1, 0]} castShadow>
             <cylinderGeometry args={[0.18, 0.2, 2, 8]} />
             <meshStandardMaterial color="#6a4a2c" roughness={1} />
@@ -493,7 +615,7 @@ function School() {
           </mesh>
         </group>
       ))}
-    </>
+    </group>
   );
 }
 
@@ -559,8 +681,6 @@ function Rubble() {
 
 /** One full day, in seconds. It starts in the evening so the first minutes are dusk, then night. */
 const DAY_LENGTH = 300;
-const NIGHT_SKY = new Color(SKY);
-const DAY_SKY = new Color('#7fb4e6');
 const DUSK_SKY = new Color('#d9825a');
 
 /** 0 at midnight, 1 at noon. */
@@ -574,6 +694,8 @@ function DayCycle() {
   const sun = useRef<Mesh>(null);
   const moon = useRef<Mesh>(null);
   const tint = useMemo(() => new Color(), []);
+  const realm = useRealm();
+  const [NIGHT_SKY, DAY_SKY] = useMemo(() => [new Color(realm.night), new Color(realm.day)], [realm]);
   useFrame(({ clock, scene }) => {
     const phase = (clock.elapsedTime / DAY_LENGTH + 0.7) % 1; // 0 = sunrise, 0.25 = noon, 0.5 = sunset
     const height = Math.sin(phase * Math.PI * 2);
@@ -584,9 +706,10 @@ function DayCycle() {
     tint.copy(NIGHT_SKY).lerp(DAY_SKY, day).lerp(DUSK_SKY, dusk * 0.6);
     (scene.background as Color).copy(tint);
     scene.fog?.color.copy(tint);
+    if (scene.fog && 'far' in scene.fog) scene.fog.far = realm.fog + player.y * 6;
     if (ambient.current) ambient.current.intensity = 0.85 + day * 0.9;
     if (hemi.current) hemi.current.intensity = 1.1 + day * 0.9;
-    if (stars.current) stars.current.visible = day < 0.4;
+    if (stars.current) stars.current.visible = day < 0.4 || realm.id === 'spirit';
     const a = phase * Math.PI * 2;
     sun.current?.position.set(player.x + Math.cos(a) * 240, Math.sin(a) * 200, player.z - 120);
     moon.current?.position.set(player.x - Math.cos(a) * 240, -Math.sin(a) * 200, player.z - 120);
@@ -662,7 +785,7 @@ function Fragment({ item }: { item: QuestItem }) {
     ref.current.position.y = 1.35 + Math.sin(clock.elapsedTime * 2 + item.x) * 0.18;
   });
   return (
-    <group position={[item.x, 0, item.z]}>
+    <group position={[item.x, item.y ?? 0, item.z]}>
       <mesh position={[0, 0.25, 0]} castShadow>
         <cylinderGeometry args={[0.5, 0.65, 0.5, 6]} />
         <meshStandardMaterial color="#3a3f5c" roughness={1} flatShading />
@@ -691,7 +814,7 @@ function WardStone({ item, active }: { item: QuestItem; active: boolean }) {
     if (rune.current) rune.current.rotation.z = clock.elapsedTime * (active ? 1.2 : 0.15);
   });
   return (
-    <group position={[item.x, 0, item.z]}>
+    <group position={[item.x, item.y ?? 0, item.z]}>
       <mesh position={[0, 0.15, 0]}>
         <cylinderGeometry args={[1.1, 1.25, 0.3, 8]} />
         <meshStandardMaterial color="#33374f" roughness={1} flatShading />
@@ -775,6 +898,12 @@ function QuestObjects() {
   );
 }
 
+/** Fireflies in the valley; frost, marsh light, spirit sparks or cinders elsewhere. */
+function Motes() {
+  const realm = useRealm();
+  return <Sparkles key={realm.id} count={realm.id === 'valley' ? 320 : 700} scale={[WORLD_HALF * 2, 9, WORLD_HALF * 2]} position={[0, 4.5, 0]} size={realm.id === 'valley' ? 2.4 : 4} speed={0.25} opacity={0.6} color={realm.motes} />;
+}
+
 export function WorldScene() {
   return (
     <Canvas
@@ -797,11 +926,12 @@ export function WorldScene() {
       <Lamps />
       <Mountains />
       <Snowfall />
+      <Peaks />
       <School />
       <Logs />
       <Rubble />
       {/* fireflies and drifting mist */}
-      <Sparkles count={320} scale={[WORLD_HALF * 2, 7, WORLD_HALF * 2]} position={[0, 3.5, 0]} size={2.4} speed={0.25} opacity={0.55} color="#c8f0b0" />
+      <Motes />
       <QuestObjects />
       <Blights />
       <DomainDome />

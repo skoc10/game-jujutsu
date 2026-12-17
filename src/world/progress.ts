@@ -80,6 +80,8 @@ export interface Progress {
   tamed: SpiritKind[];
   /** A chest has been opened: the hunter can take the Lanet Formu. */
   cursed: boolean;
+  /** How many of each kind of blight the hunter has put down. */
+  kills: Record<string, number>;
   learned: SkillId[];
   /** How many times each skill has been used; skills grow with use. */
   uses: Partial<Record<SkillId, number>>;
@@ -97,6 +99,7 @@ export function createProgress(hero: HeroId = 'ren'): Progress {
     relics: 0,
     tamed: ['stag'],
     cursed: false,
+    kills: {},
     learned: [...skills.filter((s) => s.rank === 0).map((s) => s.id), ...def.start],
     uses: {},
   };

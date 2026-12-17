@@ -3,8 +3,10 @@ import { playSfx, setMuted, startAmbience, unlockAudio } from '../audio/sfx';
 import { getHero, type HeroId } from '../data/heroes';
 import { quests } from '../data/quests';
 import { loadBindings, rebind, saveBindings, type BindAction, type Bindings } from '../world/bindings';
-import { npcLines } from '../data/npcs';
+import { bosses, recruitable, type BossKind } from '../data/bosses';
+import { idleLines, jobs, TEACHER, type Job } from '../data/npcs';
 import { guardianCount } from '../data/traps';
+import { realms } from '../data/realms';
 import { getSpirit } from '../data/spirits';
 import { relicCount } from '../world/progress';
 import { createCombat, FORM_RELICS, isBoss, resetCombat, SCROLL_VALUE, type CombatAction, type CombatEvent } from '../world/combat';
@@ -88,11 +90,15 @@ interface GameStore {
   stance: Stance;
   /** Chests already opened. */
   opened: string[];
-  /** The fellow hunter travelling with the player, if one was asked along. */
-  companion: HeroId | null;
-  /** How many times each village hunter has been spoken to. */
-  talks: Record<string, number>;
-  talkTo: (id: HeroId) => void;
+  /** Who travels with the player: fellow hunters and great blights talked round. Four at most. */
+  team: string[];
+  leaveTeam: (id: string) => void;
+  /** Tasks taken at the school: the kill count when each was accepted, and whether its reward was collected. */
+  jobs: Record<string, { base: number; claimed: boolean }>;
+  talkTo: (id: string) => void;
+  /** The big map is open. */
+  mapOpen: boolean;
+  setMap: (open: boolean) => void;
   /** The spirit / orb wheel is open. */
   wheelOpen: boolean;
   setWheel: (open: boolean) => void;
@@ -118,6 +124,21 @@ interface GameStore {
   setHud: (hud: HudInfo) => void;
 }
 
+/** The player plus four. */
+export const TEAM_MAX = 4;
+
+/** A team member or school figure's name, whether hunter, teacher or recruited great blight. */
+export function memberName(id: string): string {
+  if (id === TEACHER.id) return TEACHER.name;
+  if (id in bosses) return bosses[id as BossKind].name;
+  return getHero(id as HeroId).name;
+}
+
+/** How many of the blights a task asks for have been put down so far. */
+export function jobKills(job: Job, kills: Record<string, number>): number {
+  return job.kinds.length === 0 ? Object.values(kills).reduce((a, b) => a + b, 0) : job.kinds.reduce((a, k) => a + (kills[k] ?? 0), 0);
+}
+
 let toastSeq = 1;
 const toast = (text: string) => ({ seq: toastSeq++, text });
 
@@ -132,8 +153,13 @@ export const useGameStore = create<GameStore>((set, get) => ({
   progress: createProgress(),
   stance: 'fist',
   opened: [],
-  companion: null,
-  talks: {},
+  team: [],
+  jobs: {},
+  mapOpen: false,
+  setMap: (mapOpen) => set({ mapOpen }),
+  leaveTeam: (id) => {
+    set({ team: get().team.filter((t) => t !== id), toast: toast(`${memberName(id)} ekipten ayrıldı.`) });
+  },
   wheelOpen: false,
   setWheel: (wheelOpen) => set({ wheelOpen }),
   announce: (text) => set({ toast: toast(text) }),
@@ -159,8 +185,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
       stage: 0,
       done: [],
       opened: [],
-      companion: null,
-      talks: {},
+      team: [],
+      jobs: {},
+      mapOpen: false,
       stance: getHero(hero).startStance,
       progress: createProgress(hero),
       panelOpen: false,
@@ -176,6 +203,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     let hurt = false;
     let down = false;
     let bossDown = false;
+    let beaten: BossKind | null = null;
 
     for (const e of events) {
       if (e.type === 'hit') progress = gainMastery(progress, e.tree, e.mastery);
@@ -185,7 +213,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
         if (skillLevel(progress, e.skill) > level) message = `${getSkillInfo(e.skill).name} ${skillLevel(progress, e.skill)}. seviyeye ulaştı.`;
       } else if (e.type === 'kill') {
         progress = gainXp(progress, e.xp);
-        if (isBoss(e.kind)) bossDown = true;
+        progress = { ...progress, kills: { ...progress.kills, [e.kind]: (progress.kills[e.kind] ?? 0) + 1 } };
+        if (isBoss(e.kind)) {
+          bossDown = true;
+          beaten = e.kind;
+        }
       } else if (e.type === 'pickup') {
         if (e.kind === 'tonic') {
           progress = { ...progress, tonics: progress.tonics + 1 };
@@ -216,7 +248,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
       } else if (e.type === 'challenge') message = `Vahşi ${getSpirit(e.spirit).name} karşına çıktı. Yenersen senin olur!`;
       else if (e.type === 'veil') message = e.on ? 'Dokunulmaz Perde açıldı: hiçbir şey sana dokunamaz, ama öz enerjin tükeniyor.' : 'Dokunulmaz Perde kapandı.';
       else if (e.type === 'mount') message = e.on ? 'Gök Kanadı seni sırtına aldı. Kanat gücü bitmeden in.' : 'Gök Kanadı yere süzülüyor.';
-      else if (e.type === 'form') message = e.crowned ? 'HÜKÜMDAR FORMU! Vuruşların iki kat güçlü, aldığın hasar yarıya indi.' : 'LANET FORMU! Bir süreliğine bir lanet gibi dövüşüyorsun: daha sert vurur, daha az hasar alırsın.';
+      else if (e.type === 'form')
+        message = !e.on
+          ? 'Formdan çıktın.'
+          : e.crowned
+            ? 'HÜKÜMDAR FORMU! Vuruşların iki kat güçlü, aldığın hasar yarıya indi. İstediğin kadar kal; aynı tuşla çıkarsın.'
+            : 'LANET FORMU! Bir lanet gibi dövüşüyorsun: daha sert vurur, daha az hasar alırsın. Aynı tuşla çıkarsın.';
       else if (e.type === 'chill') message = 'Buz laneti sana dokundu: yavaşladın.';
       else if (e.type === 'summon') message = 'Bir ruh hayvanı çağrına geldi.';
       else if (e.type === 'domain') message = `Alan Açılımı: ${getHero(e.hero).domain.name}. ${getHero(e.hero).domain.text}`;
@@ -236,6 +273,13 @@ export const useGameStore = create<GameStore>((set, get) => ({
       message = `Seviye ${progress.level}! Daha sert vuruyor, daha çok dayanıyorsun. Lanetler de öyle.`;
       playSfx('levelUp');
     }
+    // A beaten great blight can be talked round, if there is still room in the team.
+    const teamBefore = get().team;
+    let team = teamBefore;
+    if (beaten && !down && recruitable(beaten) && !team.includes(beaten) && team.length < TEAM_MAX) {
+      team = [...team, beaten];
+      message = `${bosses[beaten].name} diz çöktü ve seninle gelmeyi kabul etti. Ekip: ${team.length}/${TEAM_MAX}.`;
+    }
     if (down) {
       respawn();
       resetCombat(combat, progress.level);
@@ -244,10 +288,16 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     set((s) => ({
       progress,
+      team,
       hurtSeq: hurt ? s.hurtSeq + 1 : s.hurtSeq,
       toast: message ? toast(message) : s.toast,
     }));
-    if (bossDown && !down) get().winBattle();
+    if (bossDown && !down) {
+      get().winBattle();
+      // the new hunt's briefing must not swallow the news that a great blight joined
+      const now = get().toast;
+      if (team !== teamBefore && now) set({ toast: toast(`${message} ${now.text}`) });
+    }
   },
 
   learnSkill: (id) => {
@@ -280,23 +330,31 @@ export const useGameStore = create<GameStore>((set, get) => ({
   },
 
   talkTo: (id) => {
-    const { talks, companion } = get();
-    const lines = npcLines[id] ?? [];
-    const count = talks[id] ?? 0;
-    const name = getHero(id).name;
+    const { jobs: taken, team, progress } = get();
+    const name = memberName(id);
     playSfx('pickup');
-    // The first word is advice; after that they offer to come along.
-    if (count < lines.length - 1) {
-      set({ talks: { ...talks, [id]: count + 1 }, toast: toast(`${name}: "${lines[count]}"`) });
-    } else if (companion !== id) {
-      combat.allies = combat.allies.filter((a) => a.kind !== 'hunter');
-      combat.rev += 1;
-      set({ talks: { ...talks, [id]: count + 1 }, companion: id, toast: toast(`${name}: "${lines[lines.length - 1]}" — ${name.split(' ')[0]} artık seninle geliyor.`) });
-    } else {
-      combat.allies = combat.allies.filter((a) => a.kind !== 'hunter');
-      combat.rev += 1;
-      set({ companion: null, toast: toast(`${name} köyde kalıyor. İstersen yine çağır.`) });
+    const job = jobs.find((j) => j.giver === id && !taken[j.id]?.claimed);
+    if (job) {
+      const entry = taken[job.id];
+      if (!entry) {
+        // offered and taken on the spot; the count starts from here
+        return set({ jobs: { ...taken, [job.id]: { base: jobKills(job, progress.kills), claimed: false } }, toast: toast(`${name}: "${job.ask}" — Görev alındı: ${job.count} lanet.`) });
+      }
+      const count = jobKills(job, progress.kills) - entry.base;
+      if (count < job.count) return set({ toast: toast(`${name}: "Daha bitmedi." (${count}/${job.count})`) });
+      const r = job.reward;
+      set({
+        jobs: { ...taken, [job.id]: { ...entry, claimed: true } },
+        progress: { ...progress, relics: progress.relics + (r.relics ?? 0), scrolls: progress.scrolls + (r.scrolls ?? 0), tonics: progress.tonics + (r.tonics ?? 0) },
+        toast: toast(`${name}: "${job.thanks}" — Ödül: ${[r.relics && `${r.relics} Lanet Yadigârı`, r.scrolls && `${r.scrolls} parşömen`, r.tonics && `${r.tonics} iksir`].filter(Boolean).join(', ')}.`),
+      });
+      return playSfx('levelUp');
     }
+    // Nothing left to ask: the teacher grumbles, a hunter joins or leaves the team.
+    if (id === TEACHER.id) return set({ toast: toast(`${name}: "${idleLines.teacher}"`) });
+    if (team.includes(id)) return get().leaveTeam(id);
+    if (team.length >= TEAM_MAX) return set({ toast: toast(`Ekip dolu (${TEAM_MAX}/${TEAM_MAX}). Yetenek sayfasındaki Ekip sekmesinden birini çıkar.`) });
+    set({ team: [...team, id], toast: toast(`${name}: "${idleLines[id] ?? ''}" — Ekibe katıldı (${team.length + 1}/${TEAM_MAX}).`) });
   },
 
   setBinding: (action, code) => {
@@ -333,7 +391,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const nextStage = get().stage + 1;
     const next = quests[nextStage];
     if (!next) return set({ mode: 'complete', panelOpen: false });
-    set({ stage: nextStage, done: [], toast: toast(`Bölüm ${nextStage + 1}: ${next.title}. ${next.brief}`) });
+    const moved = next.realm !== quests[nextStage - 1]!.realm;
+    set({ stage: nextStage, done: [], toast: toast(`${moved ? `${realms[next.realm].name}. ` : ''}Bölüm ${nextStage + 1}: ${next.title}. ${next.brief}`) });
   },
 
   setHud: (hud) => set({ hud }),
