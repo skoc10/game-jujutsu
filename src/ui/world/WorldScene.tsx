@@ -1,6 +1,6 @@
 import { Edges, Html, Sparkles, Stars } from '@react-three/drei';
 import { Canvas, useFrame } from '@react-three/fiber';
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CanvasTexture, Color, Object3D, RepeatWrapping, SRGBColorSpace, type AmbientLight, type DirectionalLight, type Group, type HemisphereLight, type InstancedMesh, type Mesh } from 'three';
 import { bosses } from '../../data/bosses';
 import { quests, type QuestItem, type QuestStage } from '../../data/quests';
@@ -29,6 +29,7 @@ import {
   surfaces,
   towers,
   trees,
+  wreck,
   WORLD_HALF,
   type Chest,
 } from '../../world/layout';
@@ -47,6 +48,29 @@ const SKY = '#0c1420';
 function useRealm(): Realm {
   const stage = useGameStore((s) => s.stage);
   return realms[(quests[stage] ?? quests[quests.length - 1]!).realm];
+}
+
+/** Re-renders (and returns a counter that changes) whenever something is smashed or mended. */
+function useWreck(): number {
+  const [rev, setRev] = useState(wreck.rev);
+  useFrame(() => {
+    if (wreck.rev !== rev) setRev(wreck.rev);
+  });
+  return rev;
+}
+
+/** What is left of a wall or a house: a low heap of broken stone. */
+function RubbleHeap({ x, z, w, d }: { x: number; z: number; w: number; d: number }) {
+  return (
+    <group position={[x, 0, z]}>
+      {Array.from({ length: Math.max(4, Math.round((w + d) * 0.9)) }, (_, i) => (
+        <mesh key={i} position={[(hash(i, x) - 0.5) * (w + 1.5), 0.25 + hash(i, z) * 0.4, (hash(i, x + z) - 0.5) * (d + 1.5)]} rotation={[hash(i, 3) * 3, hash(i, 4) * 3, hash(i, 5) * 3]} castShadow>
+          <boxGeometry args={[0.5 + hash(i, 6) * 0.9, 0.4 + hash(i, 7) * 0.5, 0.5 + hash(i, 8) * 0.8]} />
+          <meshStandardMaterial color={WALL_TONES[i % WALL_TONES.length]} roughness={1} flatShading />
+        </mesh>
+      ))}
+    </group>
+  );
 }
 
 function useGroundTexture() {
@@ -120,15 +144,20 @@ function Forest() {
   const lower = useRef<InstancedMesh>(null);
   const upper = useRef<InstancedMesh>(null);
   const realm = useRealm();
+  const broken = useWreck();
   useLayoutEffect(() => {
     const dummy = new Object3D();
     const tint = new Color();
     trees.forEach((tree, i) => {
       const place = (mesh: InstancedMesh | null, y: number, sx: number, sy: number) => {
         if (!mesh) return;
-        dummy.position.set(tree.x, y * tree.s, tree.z);
+        // a felled tree leaves a stump and nothing else
+        const down = wreck.trees.has(i);
+        const stump = down && mesh === trunks.current;
+        dummy.position.set(tree.x, stump ? 0.25 : y * tree.s, tree.z);
         dummy.rotation.set(0, hash(i, 9) * 6, 0);
-        dummy.scale.set(sx * tree.s, sy * tree.s, sx * tree.s);
+        if (down && !stump) dummy.scale.set(0, 0, 0);
+        else dummy.scale.set(sx * tree.s, stump ? 0.16 : sy * tree.s, sx * tree.s);
         dummy.updateMatrix();
         mesh.setMatrixAt(i, dummy.matrix);
       };
@@ -144,7 +173,7 @@ function Forest() {
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     }
-  }, []);
+  }, [broken]);
   return (
     <>
       <instancedMesh ref={trunks} args={[undefined, undefined, trees.length]} castShadow>
@@ -167,10 +196,13 @@ const WALL_TONES = ['#5d5a66', '#4f5360', '#625a58', '#545a66'];
 
 /** The abandoned village: roofless ruins you can enter, and boarded-up houses you cannot. */
 function Village() {
+  useWreck();
   return (
     <>
       {buildings.map((b, i) =>
-        b.kind === 'wall' ? (
+        wreck.boxes.has(i) ? (
+          <RubbleHeap key={i} x={b.x} z={b.z} w={b.w} d={b.d} />
+        ) : b.kind === 'wall' ? (
           <mesh key={i} position={[b.x, b.h / 2, b.z]} castShadow receiveShadow>
             <boxGeometry args={[b.w, b.h, b.d]} />
             <meshStandardMaterial color={WALL_TONES[i % WALL_TONES.length]} roughness={1} flatShading />
@@ -178,7 +210,7 @@ function Village() {
           </mesh>
         ) : null,
       )}
-      {solids.map((b, i) => (
+      {solids.map((b, i) => wreck.boxes.has(i) ? null : (
         <group key={i} position={[b.x, 0, b.z]}>
           <mesh position={[0, b.h / 2, 0]} castShadow receiveShadow>
             <boxGeometry args={[b.w, b.h, b.d]} />
@@ -210,7 +242,7 @@ function Village() {
         </group>
       ))}
       {/* Sisli Köy is still lived in: warm light in the windows */}
-      {lived.map((b, i) => (
+      {lived.map((b, i) => wreck.boxes.has(solids.indexOf(b)) ? null : (
         <group key={`l${i}`} position={[b.x, 0, b.z]}>
           {[-1, 1].map((side) => (
             <mesh key={side} position={[side * b.w * 0.3, 2.4, b.d / 2 + 0.07]}>
@@ -878,6 +910,69 @@ function BattleSite({ stage }: { stage: QuestStage }) {
   );
 }
 
+/** The way to the next realm: a standing ring with a turning disc of light inside it. Blue, or black for the darker realms. */
+function PortalMesh() {
+  const portal = useGameStore((s) => s.portal);
+  const disc = useRef<Mesh>(null);
+  const ring = useRef<Group>(null);
+  useFrame(({ clock }) => {
+    if (disc.current) disc.current.rotation.z = clock.elapsedTime * 2.5;
+    if (ring.current) {
+      ring.current.rotation.y = Math.atan2(player.x - (portal?.x ?? 0), player.z - (portal?.z ?? 0));
+      ring.current.scale.setScalar(1 + Math.sin(clock.elapsedTime * 3) * 0.03);
+    }
+  });
+  if (!portal) return null;
+  const edge = portal.dark ? '#7a2cff' : '#4db8ff';
+  const core = portal.dark ? '#05010a' : '#0a3a8a';
+  return (
+    <group position={[portal.x, 0, portal.z]}>
+      <group ref={ring} position={[0, 2.4, 0]}>
+        <mesh>
+          <torusGeometry args={[2.1, 0.16, 10, 40]} />
+          <meshBasicMaterial color={edge} toneMapped={false} />
+        </mesh>
+        <mesh ref={disc}>
+          <circleGeometry args={[2, 7]} />
+          <meshBasicMaterial color={core} transparent opacity={0.92} side={2} />
+        </mesh>
+        {[1.5, 1, 0.5].map((r, i) => (
+          <mesh key={r} position={[0, 0, 0.02 + i * 0.01]} rotation={[0, 0, i * 1.1]}>
+            <ringGeometry args={[r - 0.06, r, 5 + i * 2]} />
+            <meshBasicMaterial color={edge} transparent opacity={0.6} side={2} toneMapped={false} />
+          </mesh>
+        ))}
+      </group>
+      <Beam color={edge} radius={1.2} />
+      <pointLight position={[0, 2.5, 0]} color={edge} intensity={90} distance={30} />
+      <Sparkles count={60} scale={[5, 6, 5]} position={[0, 3, 0]} size={6} speed={1.2} color={edge} />
+    </group>
+  );
+}
+
+/** The İllüzyon Evreni: great shards of mirror hang turning in the air over the whole valley. */
+function MirrorShards() {
+  const realm = useRealm();
+  const group = useRef<Group>(null);
+  useFrame(({ clock }) => {
+    group.current?.children.forEach((c, i) => {
+      c.rotation.y = clock.elapsedTime * (0.2 + (i % 5) * 0.08);
+      c.position.y = 14 + (i % 7) * 3 + Math.sin(clock.elapsedTime * 0.6 + i) * 1.5;
+    });
+  });
+  if (realm.id !== 'illusion') return null;
+  return (
+    <group ref={group}>
+      {Array.from({ length: 46 }, (_, i) => (
+        <mesh key={i} position={[(hash(i, 71) - 0.5) * WORLD_HALF * 2, 16, (hash(i, 72) - 0.5) * WORLD_HALF * 2]} scale={[1, 2.4 + hash(i, 73) * 2, 0.12]}>
+          <octahedronGeometry args={[1.6 + hash(i, 74) * 2, 0]} />
+          <meshStandardMaterial color="#dffffb" emissive="#3dfff0" emissiveIntensity={0.7} roughness={0.05} metalness={0.9} flatShading />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
 function QuestObjects() {
   const stageIndex = useGameStore((s) => s.stage);
   const done = useGameStore((s) => s.done);
@@ -932,6 +1027,8 @@ export function WorldScene() {
       <Rubble />
       {/* fireflies and drifting mist */}
       <Motes />
+      <PortalMesh />
+      <MirrorShards />
       <QuestObjects />
       <Blights />
       <DomainDome />

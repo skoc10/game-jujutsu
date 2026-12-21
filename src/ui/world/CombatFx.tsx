@@ -108,6 +108,11 @@ function Hand({
   glow: RefObject<MeshStandardMaterial | null>;
   sleeve: string;
 }) {
+  const marks = useRef<Group>(null);
+  useFrame(() => {
+    // the Hükümdar's marks: black bands that only show while the crowned form is worn
+    if (marks.current) marks.current.visible = combat.form > 0 && combat.crowned;
+  });
   return (
     <group ref={group}>
       {/* palm */}
@@ -115,6 +120,32 @@ function Hand({
         <boxGeometry args={[0.11, 0.1, 0.11]} />
         <meshStandardMaterial ref={glow} color={SKIN} roughness={0.65} emissive="#b48cff" emissiveIntensity={0} />
       </mesh>
+      <group ref={marks} visible={false}>
+        {/* two bands round the wrist and forearm */}
+        {[0.045, 0.125, 0.15].map((z, i) => (
+          <mesh key={z} position={[0, -0.004, z]} rotation={[Math.PI / 2, 0, 0]}>
+            <cylinderGeometry args={[0.054, 0.054, i === 0 ? 0.012 : 0.016, 12, 1, true]} />
+            <meshBasicMaterial color="#050507" side={2} />
+          </mesh>
+        ))}
+        {/* a line down the back of the hand, crossed twice, and a ring on every finger */}
+        <mesh position={[0, 0.0515, 0]}>
+          <boxGeometry args={[0.012, 0.002, 0.11]} />
+          <meshBasicMaterial color="#050507" />
+        </mesh>
+        {[-0.025, 0.02].map((z) => (
+          <mesh key={z} position={[0, 0.0515, z]}>
+            <boxGeometry args={[0.07, 0.002, 0.01]} />
+            <meshBasicMaterial color="#050507" />
+          </mesh>
+        ))}
+        {[-0.039, -0.013, 0.013, 0.039].map((x) => (
+          <mesh key={x} position={[x, 0.039, -0.068]}>
+            <boxGeometry args={[0.024, 0.002, 0.012]} />
+            <meshBasicMaterial color="#050507" />
+          </mesh>
+        ))}
+      </group>
       {/* four curled fingers, each with a knuckle ridge */}
       {[-0.039, -0.013, 0.013, 0.039].map((x, i) => (
         <group key={i} position={[x, 0.012 - Math.abs(i - 1.5) * 0.004, -0.068]}>

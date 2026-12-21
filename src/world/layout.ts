@@ -394,3 +394,56 @@ export const colliderCircles: Circle[] = [
   // a nest's post, so nobody can stand inside the box on top of it
   ...traps.map((t) => ({ x: t.x, z: t.z, r: 0.75 })),
 ];
+
+// ---------- Wreckage ----------
+
+/** What has been smashed in the fighting: indexes into `trees` and into `colliderBoxes`. `rev` changes with every break. */
+export const wreck = { rev: 0, trees: new Set<number>(), boxes: new Set<number>() };
+
+const towerWallCount = towers.flatMap((t) => ruinWalls({ ...t, open: 's', intact: true })).length;
+const schoolFrom = solids.length - school.length;
+/** Ruin walls and houses can be knocked down. The towers (their floors would hang in the air), the school, graves and crags cannot. */
+export const breakableBox = (i: number): boolean =>
+  i < buildings.length - towerWallCount && !(i >= schoolFrom && i < solids.length);
+
+const whole = colliderBoxes.map((b) => ({ w: b.w, d: b.d }));
+const girth = trees.map((_, i) => colliderCircles[i]!.r);
+
+/** Fells tree `i`: it stops blocking anyone. */
+export function breakTree(i: number): void {
+  if (wreck.trees.has(i)) return;
+  wreck.trees.add(i);
+  colliderCircles[i]!.r = -10;
+  wreck.rev += 1;
+}
+
+/** Knocks down wall or house `i`. */
+export function breakBox(i: number): void {
+  if (wreck.boxes.has(i) || !breakableBox(i)) return;
+  wreck.boxes.add(i);
+  Object.assign(colliderBoxes[i]!, { w: -10, d: -10 });
+  wreck.rev += 1;
+}
+
+/** Puts everything back up, for a new hunt. */
+export function mendAll(): void {
+  for (const i of wreck.trees) colliderCircles[i]!.r = girth[i]!;
+  for (const i of wreck.boxes) Object.assign(colliderBoxes[i]!, whole[i]!);
+  wreck.trees.clear();
+  wreck.boxes.clear();
+  wreck.rev += 1;
+}
+
+/** What a body of `radius` flying through `p` would smash into: a standing tree, a breakable wall, or something that will not give. */
+export function obstacleAt(p: Point, radius: number): { tree: number } | { box: number } | 'solid' | null {
+  for (let i = 0; i < trees.length; i++) {
+    const c = colliderCircles[i]!;
+    if (Math.abs(p.x - c.x) < 3 && Math.hypot(p.x - c.x, p.z - c.z) < c.r + radius) return { tree: i };
+  }
+  for (let i = 0; i < colliderBoxes.length; i++) {
+    const b = colliderBoxes[i]!;
+    if (Math.abs(p.x - b.x) < b.w / 2 + radius && Math.abs(p.z - b.z) < b.d / 2 + radius) return breakableBox(i) ? { box: i } : 'solid';
+  }
+  if (Math.abs(p.x) > WORLD_HALF - radius || Math.abs(p.z) > WORLD_HALF - radius) return 'solid';
+  return colliderCircles.some((c, i) => i >= trees.length && Math.hypot(p.x - c.x, p.z - c.z) < c.r + radius) ? 'solid' : null;
+}

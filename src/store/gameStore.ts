@@ -123,7 +123,10 @@ interface GameStore {
   chooseHero: () => void;
   begin: (hero: HeroId) => void;
   completeItem: (id: string) => void;
-  winBattle: () => void;
+  winBattle: (at?: { x: number; z: number }) => void;
+  /** The way into the next realm, open where a great blight fell. Black when it leads somewhere darker. */
+  portal: { x: number; z: number; dark: boolean } | null;
+  enterPortal: () => void;
   setHud: (hud: HudInfo) => void;
 }
 
@@ -191,6 +194,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       team: [],
       jobs: {},
       mapOpen: false,
+      portal: null,
       stance: getHero(hero).startStance,
       progress: createProgress(hero),
       panelOpen: false,
@@ -207,6 +211,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     let down = false;
     let bossDown = false;
     let beaten: BossKind | null = null;
+    let beatenAt: { x: number; z: number } | undefined;
 
     for (const e of events) {
       if (e.type === 'hit') progress = gainMastery(progress, e.tree, e.mastery);
@@ -220,6 +225,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         if (isBoss(e.kind)) {
           bossDown = true;
           beaten = e.kind;
+          beatenAt = { x: e.x, z: e.z };
         }
       } else if (e.type === 'pickup') {
         if (e.kind === 'tonic') {
@@ -297,7 +303,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       toast: message ? toast(message) : s.toast,
     }));
     if (bossDown && !down) {
-      get().winBattle();
+      get().winBattle(beatenAt);
       // the new hunt's briefing must not swallow the news that a great blight joined
       const now = get().toast;
       if (team !== teamBefore && now) set({ toast: toast(`${message} ${now.text}`) });
@@ -391,12 +397,30 @@ export const useGameStore = create<GameStore>((set, get) => ({
     });
   },
 
-  winBattle: () => {
+  portal: null,
+
+  winBattle: (at) => {
     const nextStage = get().stage + 1;
     const next = quests[nextStage];
     if (!next) return set({ mode: 'complete', panelOpen: false });
     const moved = next.realm !== quests[nextStage - 1]!.realm;
-    set({ stage: nextStage, done: [], toast: toast(`${moved ? `${realms[next.realm].name}. ` : ''}Bölüm ${nextStage + 1}: ${next.title}. ${next.brief}`) });
+    // Another realm is not walked to: a portal opens where the great blight fell, and the hunter steps through.
+    if (moved && at) {
+      const dark = next.realm === 'curse' || next.realm === 'illusion';
+      playSfx('domain');
+      return set({ portal: { x: at.x, z: at.z, dark }, toast: toast(`${dark ? 'Siyah' : 'Mavi'} bir portal açıldı: ${realms[next.realm].name}. İçine gir.`) });
+    }
+    set({ stage: nextStage, done: [], toast: toast(`Bölüm ${nextStage + 1}: ${next.title}. ${next.brief}`) });
+  },
+
+  enterPortal: () => {
+    if (!get().portal) return;
+    const nextStage = get().stage + 1;
+    const next = quests[nextStage]!;
+    respawn();
+    resetCombat(combat, get().progress.level);
+    playSfx('levelUp');
+    set((s) => ({ portal: null, stage: nextStage, done: [], hurtSeq: s.hurtSeq, toast: toast(`${realms[next.realm].name}. Bölüm ${nextStage + 1}: ${next.title}. ${next.brief}`) }));
   },
 
   setHud: (hud) => set({ hud }),

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { traps } from '../../src/data/traps';
+import { mendAll, obstacleAt, trees, wreck } from '../../src/world/layout';
 import { heroes } from '../../src/data/heroes';
 import {
   ARENA_FIST,
@@ -656,8 +657,37 @@ describe('elemental blights, guardians and the strongest form', () => {
     expect(landed).toContainEqual(expect.objectContaining({ type: 'hurt' }));
   });
 
+  it('a crowned blow throws a blight through the trees, and they fall', () => {
+    mendAll();
+    const tree = trees.findIndex((t) => Math.abs(t.x) < 100 && Math.abs(t.z) < 100 && trees.filter((o) => Math.hypot(o.x - t.x, o.z - t.z) < 6).length === 1);
+    const at = trees[tree]!;
+    const pose = { x: at.x, z: at.z + 9, yaw: 0 };
+    const state = createCombat();
+    const crowned = { ...createProgress(), relics: FORM_RELICS };
+    run(state, crowned, pose, DT, ['form']);
+    const target = foe(state, { x: at.x, z: at.z + 7.5 }, 'brute', 50000);
+    const events = run(state, crowned, pose, 1.2, ['punch']);
+    expect(events).toContainEqual(expect.objectContaining({ type: 'crash', what: 'tree' }));
+    expect(wreck.trees.has(tree)).toBe(true);
+    // it went on through, well past where the tree stood
+    expect(target.z).toBeLessThan(at.z - 3);
+    // nobody is blocked by a tree that is no longer there
+    expect(obstacleAt(at, 0.5)).toBeNull();
+    mendAll();
+    expect(obstacleAt(at, 0.5)).toEqual({ tree });
+  });
+
+  it('without the crown a blow only pushes, and nothing breaks', () => {
+    mendAll();
+    const state = createCombat();
+    const target = foe(state, ahead(1.5), 'imp', 50000);
+    run(state, createProgress(), FIELD, 1.2, ['punch']);
+    expect(target.flung ?? 0).toBe(0);
+    expect(wreck.trees.size + wreck.boxes.size).toBe(0);
+  });
+
   it('the later great blights are each stronger than the last', () => {
-    const order = ['pyre', 'vesper', 'hrimm', 'morrow', 'aurel', 'malgrim'] as const;
+    const order = ['pyre', 'vesper', 'hrimm', 'morrow', 'aurel', 'malgrim', 'eidolon'] as const;
     for (let i = 1; i < order.length; i++) expect(FOES[order[i]!].hp).toBeGreaterThan(FOES[order[i - 1]!].hp);
   });
 

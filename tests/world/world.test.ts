@@ -279,10 +279,10 @@ describe('the book and the school tasks', () => {
     }
   });
 
-  it('runs six hunts through five realms, ending with the strongest blight', () => {
-    expect(quests).toHaveLength(6);
-    expect(new Set(quests.map((q) => q.realm)).size).toBe(5);
-    expect(quests[quests.length - 1]!.enemy).toBe('malgrim');
-    expect(new Set(quests.map((q) => q.enemy)).size).toBe(6);
+  it('runs seven hunts through six realms, ending behind the mirror', () => {
+    expect(quests).toHaveLength(7);
+    expect(new Set(quests.map((q) => q.realm)).size).toBe(6);
+    expect(quests[quests.length - 1]!.enemy).toBe('eidolon');
+    expect(new Set(quests.map((q) => q.enemy)).size).toBe(7);
   });
 });

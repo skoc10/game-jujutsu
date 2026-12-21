@@ -4,7 +4,7 @@ import { getOrb, type OrbKind } from '../data/orbs';
 import type { SpiritKind } from '../data/spirits';
 import { traps, type FoeKind as TrapFoe, type TrapDef } from '../data/traps';
 import { createRng } from '../engine/rng';
-import { colliderBoxes, colliderCircles, distance, WORLD_HALF, type Point } from './layout';
+import { breakBox, breakTree, colliderBoxes, colliderCircles, distance, mendAll, obstacleAt, WORLD_HALF, type Point } from './layout';
 import { collides, forwardOf } from './movement';
 import { damageScale, hasSkill, MAX_ESSENCE, maxHpAt, relicCount, skillScale, type MasteryTree, type Progress } from './progress';
 
@@ -74,6 +74,8 @@ export const FOES: Record<FoeKind, FoeSpec> = {
   aurel: { hp: 13000, speed: 4.6, damage: 28, reach: 3.4, windup: 0.6, recover: 0.8, xp: 460, radius: 1.5, rank: 'Özel', slam: 5, shot: 2.6, leap: 7 },
   // the strongest blight of all
   malgrim: { hp: 16000, speed: 4.2, damage: 22, reach: 3.4, windup: 0.6, recover: 0.8, xp: 600, radius: 1.6, rank: 'Özel', slam: 5.5, shot: 3 },
+  // what waits behind the throne: faster than anything before it, and never still
+  eidolon: { hp: 22000, speed: 5.4, damage: 25, reach: 3.4, windup: 0.5, recover: 0.7, xp: 900, radius: 1.4, rank: 'Özel', slam: 4.5, shot: 2.2, leap: 4 },
 };
 
 /** Blights grow with the player's level so old traps stay dangerous. */
@@ -277,6 +279,8 @@ export interface Foe extends Point {
   /** Seconds until the next ranged shot, for blights that shoot. */
   shotIn: number;
   /** Seconds until the next leap, and where the current one will land. */
+  /** Seconds left of being thrown through the air by a crowned blow; whatever it meets on the way breaks. */
+  flung?: number;
   leapIn?: number;
   tx?: number;
   tz?: number;
@@ -402,6 +406,7 @@ export type CombatEvent =
   | { type: 'slamWarn'; x: number; z: number; radius: number; time: number }
   | { type: 'bossRise'; kind: BossKind }
   | { type: 'bolt'; x: number; z: number }
+  | { type: 'crash'; x: number; z: number; what: 'tree' | 'wall' | 'rock' }
   | { type: 'spin'; x: number; z: number; radius: number }
   | { type: 'vortex'; x: number; z: number }
   | { type: 'move'; move: SpiritMove }
@@ -475,6 +480,7 @@ export function createCombat(level = 1, seed = 7): CombatState {
 export function resetCombat(state: CombatState, level: number, fresh = false): void {
   const beaten = fresh ? [] : traps.filter((t) => (t.guardian || t.spirit) && state.traps[t.id]?.state === 'cleared');
   const picks = fresh ? {} : { orbPick: state.orbPick, spirit: state.spirit };
+  if (fresh) mendAll();
   Object.assign(state, createCombat(level, state.rng), { rev: state.rev + 1, nextId: state.nextId }, picks);
   for (const trap of beaten) state.traps[trap.id] = { state: 'cleared', rearm: Infinity };
 }
@@ -594,6 +600,24 @@ function hurtPlayer(state: CombatState, amount: number, events: CombatEvent[]): 
   events.push({ type: 'hurt', amount: dealt });
 }
 
+/** In the Hükümdar form a blow does not push a blight back: it throws it, and it goes through whatever is behind it. */
+const FLING_SPEED = 46;
+const FLING_TIME = 1.4;
+const CRASH_DAMAGE = 140;
+function fling(foe: Foe, from: Point): void {
+  const dx = foe.x - from.x;
+  const dz = foe.z - from.z;
+  const length = Math.hypot(dx, dz) || 1;
+  const speed = FLING_SPEED * (isBoss(foe.kind) ? 0.45 : isElite(foe.kind) ? 0.7 : 1);
+  foe.vx = (dx / length) * speed;
+  foe.vz = (dz / length) * speed;
+  foe.flung = FLING_TIME;
+  if (foe.state !== 'rise') {
+    foe.state = 'stun';
+    foe.timer = Math.max(foe.timer, isBoss(foe.kind) ? 0.6 : FLING_TIME);
+  }
+}
+
 function shove(foe: Foe, from: Point, force: number, stun: number): void {
   const dx = foe.x - from.x;
   const dz = foe.z - from.z;
@@ -684,7 +708,9 @@ function perform(state: CombatState, progress: Progress, pose: PlayerPose, actio
     state.crowned = crowned;
     state.form = Infinity;
     if (crowned) state.essence = MAX_ESSENCE;
-    return void events.push({ type: 'form', crowned, on: true });
+    // the change throws back whatever stands close
+    for (const foe of state.foes) if (foe.hp > 0 && distance(foe, pose) <= 6) shove(foe, pose, crowned ? 14 : 8, 0.8);
+    return void events.push({ type: 'form', crowned, on: true }, { type: 'blast', x: pose.x, z: pose.z, radius: 6 });
   }
 
   if (state.guarding) return;
@@ -863,6 +889,7 @@ function perform(state: CombatState, progress: Progress, pose: PlayerPose, actio
     for (const foe of struck) {
       damageFoe(state, foe, damage * multiplier, multiplier > 1 || action === 'shock', spec, events);
       shove(foe, pose, melee.knock * (multiplier > 1 ? 3 : 1), melee.stun);
+      if (state.form > 0 && state.crowned && foe.hp > 0) fling(foe, pose);
     }
     if (action === 'shock') {
       // the shockwave catches whatever stands near the target
@@ -1040,7 +1067,28 @@ function stepFoes(state: CombatState, pose: PlayerPose, dt: number, events: Comb
     foe.flash = Math.max(0, foe.flash - dt);
 
     // knockback, with friction
-    if (foe.vx !== 0 || foe.vz !== 0) {
+    if ((foe.flung ?? 0) > 0 && foe.hp > 0) {
+      // thrown: it flies in a straight line and breaks what it meets
+      foe.flung = Math.max(0, foe.flung! - dt);
+      const next = { x: foe.x + foe.vx * dt, z: foe.z + foe.vz * dt };
+      const hit = obstacleAt(next, spec.radius);
+      if (hit) {
+        const what = hit === 'solid' ? 'rock' : 'tree' in hit ? 'tree' : 'wall';
+        if (hit !== 'solid') 'tree' in hit ? breakTree(hit.tree) : breakBox(hit.box);
+        events.push({ type: 'crash', x: next.x, z: next.z, what }, { type: 'blast', x: next.x, z: next.z, radius: what === 'tree' ? 2.5 : 4 });
+        state.rev += 1;
+        // it ploughs on through what broke, slower; what does not break stops it dead
+        const keep = hit === 'solid' ? 0 : 0.72;
+        foe.vx *= keep;
+        foe.vz *= keep;
+        if (hit === 'solid') foe.flung = 0;
+        damageFoe(state, foe, CRASH_DAMAGE + foe.maxHp * 0.04, true, { tree: 'fist', damage: 0, cooldown: 0, cost: 0, mastery: 0 }, events);
+      } else Object.assign(foe, next);
+      const drag = Math.max(0, 1 - 1.6 * dt);
+      foe.vx *= drag;
+      foe.vz *= drag;
+      if (foe.flung === 0 || Math.hypot(foe.vx, foe.vz) < 6) foe.flung = 0;
+    } else if (foe.vx !== 0 || foe.vz !== 0) {
       moveFoe(foe, foe.vx * dt, foe.vz * dt);
       const decay = Math.max(0, 1 - 6 * dt);
       foe.vx *= decay;

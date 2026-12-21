@@ -205,7 +205,8 @@ export function PlayerController() {
       const want = floor + MOUNT_HEIGHT;
       player.y += Math.max(-CLIMB_SPEED * dt, Math.min(CLIMB_SPEED * dt, want - player.y));
     } else if (grounded && jumpPressed.current) {
-      vy.current = JUMP_SPEED;
+      // the İllüzyon Evreni is light underfoot
+      vy.current = JUMP_SPEED * (quests[game.stage]?.realm === 'illusion' ? 1.7 : 1);
       player.y += vy.current * dt;
       playSfx('swing');
     } else if (floor > player.y) {
@@ -276,7 +277,14 @@ export function PlayerController() {
     usePressed.current = false;
 
     // Standing on the revealed site calls the great blight up, right here in the open.
-    if (canEnterBattle(stage, game.done, player) && !combat.foes.some((f) => isBoss(f.kind))) {
+    // An open portal takes whoever walks into it to the next realm.
+    if (game.portal && distance(game.portal, player) < 1.8 && player.y < 1) {
+      game.enterPortal();
+      game = useGameStore.getState();
+    }
+    // (not in the very frame it fell: the win is only recorded just below)
+    const felled = events.some((e) => e.type === 'kill' && isBoss(e.kind));
+    if (!felled && !game.portal && canEnterBattle(stage, game.done, player) && !combat.foes.some((f) => isBoss(f.kind))) {
       events.push(...spawnBoss(combat, stage.enemy, { x: stage.site.x, z: stage.site.z - 7 }, game.progress.level));
     }
 
@@ -303,7 +311,7 @@ export function PlayerController() {
     if (hudTimer.current <= 0) {
       hudTimer.current = HUD_INTERVAL;
       const now = quests[game.stage]!;
-      const waypoint = currentWaypoint(now, game.done, player);
+      const waypoint = game.portal ? { ...game.portal, label: 'Portal' } : currentWaypoint(now, game.done, player);
       const elite = combat.foes.find((f) => isBoss(f.kind)) ?? combat.foes.find((f) => isElite(f.kind));
       const ranks = combat.foes.map((f) => RANK_ORDER.indexOf(FOES[f.kind].rank));
       const cooldowns = Object.fromEntries(Object.entries(combat.cooldowns).filter(([, left]) => left > 0.4));

@@ -32,6 +32,8 @@ export function WorldHud() {
   const bindings = useGameStore((s) => s.bindings);
   const muted = useGameStore((s) => s.muted);
   const panelOpen = useGameStore((s) => s.panelOpen);
+  const portal = useGameStore((s) => s.portal);
+  const realm = quests[useGameStore((s) => s.stage)]?.realm;
   const hurtSeq = useGameStore((s) => s.hurtSeq);
   const maxHp = maxHpAt(progress.level);
 
@@ -63,7 +65,7 @@ export function WorldHud() {
         </p>
         <h2 className="font-display text-xl font-bold tracking-wide">{stage.title}</h2>
         <p className="mt-1 text-sm text-essence" data-testid="objective">
-          {objectiveText(stage, done)}
+          {portal ? 'Portaldan geç: sıradaki boyut seni bekliyor' : objectiveText(stage, done)}
         </p>
         <p className="mt-1 text-[11px] text-mist" data-testid="relics">
           Yadigâr {relicCount(progress)} / {guardianCount * (progress.hero === 'ren' ? 2 : 1)} · Ses {muted ? 'kapalı' : 'açık'} ({keyLabel(bindings.mute)})
@@ -203,6 +205,8 @@ export function WorldHud() {
         </p>
       )}
       {hud.form > 0 && <div className="pointer-events-none absolute inset-0 ring-[10px] ring-inset ring-rose-600/40" />}
+      {hud.form > 0 && <div key={`form-${hud.form > 0}`} className="form-burst pointer-events-none absolute inset-0" />}
+      {realm === 'illusion' && <div className="pointer-events-none absolute inset-0 ring-[6px] ring-inset ring-teal-300/25" />}
       {hud.slowed && <div className="pointer-events-none absolute inset-0 ring-[14px] ring-inset ring-sky-300/40" data-testid="slowed" />}
 
       {(hud.veil || hud.guarding || hud.riding || hud.orb) && (

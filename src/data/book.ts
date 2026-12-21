@@ -29,7 +29,8 @@ export const book: BookEntry[] = [
   { kind: 'hrimm', name: 'Hrimm · Donmuş Çoban', text: 'Sürüsünü arayan buzdan bir dev. Vadiyi dondurarak onları saklamaya çalışıyor.', attacks: ['Buz dokunuşu: yavaşlatır', 'Yer sarsma', 'Buz oku'], drops: 'Kadim ve Nadir Parşömen; yenilince ekibe katılabilir' },
   { kind: 'morrow', name: 'Morrow · Boğulan', text: 'Mühür yapılırken suya bırakılan ilk avcıların öfkesi.', attacks: ['Seri vuruş', 'Sık yer sarsma', 'Çamur topu'], drops: 'Kadim ve Nadir Parşömen; yenilince ekibe katılabilir' },
   { kind: 'aurel', name: 'Aurel · Ruhların Çobanı', text: 'Çağrılıp geri gönderilmeyen her ruhun bekçisi. Lanet değil; yargıç.', attacks: ['Üstüne atlama', 'Yer sarsma', 'Işık oku', 'Çok hızlı vuruş'], drops: 'Kadim ve Nadir Parşömen; yenilince ekibe katılabilir' },
-  { kind: 'malgrim', name: 'Malgrim · Taçsız Hükümdar', text: 'Okulun ilk hocası. Kapıyı tutmak için yadigârları yuttu ve kapının kendisi oldu. En güçlü lanet.', attacks: ['Hepsi: vuruş, sık yer sarsma, kızıl ok'], drops: 'Hikâyenin sonu' },
+  { kind: 'eidolon', name: 'Eidolon · Aynadaki', text: 'İllüzyon Evreninin efendisi. Vadiyi, okulu ve mührü bir aynada düşleyen şey. Senin yüzünü takınır.', attacks: ['Üstüne atlama: çok sık', 'Yer sarsma', 'Ayna oku', 'En hızlı vuruş'], drops: 'Hikâyenin gerçek sonu' },
+  { kind: 'malgrim', name: 'Malgrim · Taçsız Hükümdar', text: 'Okulun ilk hocası. Kapıyı tutmak için yadigârları yuttu ve kapının kendisi oldu. En güçlü lanet.', attacks: ['Hepsi: vuruş, sık yer sarsma, kızıl ok'], drops: 'Arkasındaki aynaya açılan kapı' },
 ];
 
 /** The story so far, a chapter for each hunt reached. */
@@ -40,4 +41,5 @@ export const chapters: { title: string; text: string }[] = [
   { title: 'IV · Su', text: 'Buz çözüldü, su çekilmedi. Sazlıkta bulduğun eski okul rozetleri paslıydı. Morrow konuştu: "Bizi suya onlar bıraktı. Mühür bir duvar değil, bir kuyu. Dibinde biz varız." Lanetler, avcıların döktüğü öz enerjisinden doğuyordu.' },
   { title: 'V · Ruhlar', text: 'Perde inceldi. Aurel seni kapısında yargıladı: çağırdığın her ruh, geri göndermediğin bir borçtu. Okulun gücü borçla büyümüştü. Ve borcu her kuşakta bir kişi ödüyordu.' },
   { title: 'VI · Taçsız Hükümdar', text: 'Malgrim okulun ilk hocasıydı. Kapıyı tutmak için yadigârları yuttu, lanet oldu ve tahtında bekledi. Onu yenen, yadigârları taşır. Onu yenen, kapıyı tutar. Thorne bunu baştan beri biliyordu; seni bunun için yetiştirdi.' },
+  { title: 'VII · Ayna', text: 'Tahtın arkasında bir ayna vardı ve içinde aynı vadi, aynı okul, aynı sen. Hangi taraf yansımaydı? Eidolon güldü: "Kapıyı tutan her nöbetçi buraya gelir. Hepsi aynı soruyu sorar." Cevabı yumruğunla vereceksin.' },
 ];

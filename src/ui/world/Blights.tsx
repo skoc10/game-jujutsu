@@ -241,9 +241,10 @@ function HumanBlight({ foe }: { foe: Foe }) {
   const armR = useRef<Group>(null);
   const crown = useRef<Group>(null);
   const skin = useRef<MeshStandardMaterial>(null);
-  const king = foe.kind === 'malgrim';
-  const glow = king ? bosses.malgrim.accent : '#e8e0ff';
-  const dark = king ? '#0c0a12' : '#1a1622';
+  const king = foe.kind === 'malgrim' || foe.kind === 'eidolon';
+  const glow = foe.kind === 'eidolon' ? bosses.eidolon.accent : king ? bosses.malgrim.accent : '#e8e0ff';
+  // Eidolon is a figure of mirror: pale where Malgrim is black
+  const dark = foe.kind === 'eidolon' ? '#cfeeee' : king ? '#0c0a12' : '#1a1622';
   const scale = king ? 2.3 : 1.25;
 
   useFrame(({ clock }) => {
@@ -1641,7 +1642,7 @@ function CompanionMesh({ ally }: { ally: Ally }) {
           <TitanBody kind={boss} flash={false} t0={ally.id} />
         </group>
       ) : (
-        <Figure defId={id} accent={boss ? bosses[boss].accent : getHero(id as HeroId).accent} position={[0, 0, 0]} facing={0} scale={boss ? 1.25 : 1} attackSeq={attackSeq} />
+        <Figure defId={id} accent={boss ? bosses[boss].accent : getHero(id as HeroId).accent} position={[0, 0, 0]} facing={0} scale={boss ? 0.8 : 1} attackSeq={attackSeq} />
       )}
       {/* a green mark: this one is on your side */}
       <mesh position={[0, boss ? 3.6 : 2.5, 0]} rotation={[Math.PI, 0, 0]}>
@@ -1698,7 +1699,7 @@ export function Blights() {
           ) : (
             <SpiritMesh key={foe.id} kind={foe.spirit ?? 'hawk'} at={foe} foe={foe} />
           )
-        ) : foe.kind === 'shade' || foe.kind === 'malgrim' ? (
+        ) : foe.kind === 'shade' || foe.kind === 'malgrim' || foe.kind === 'eidolon' ? (
           <HumanBlight key={foe.id} foe={foe} />
         ) : foe.kind === 'hrimm' || foe.kind === 'morrow' || foe.kind === 'aurel' ? (
           <TitanMesh key={foe.id} foe={foe as Foe & { kind: Titan }} />

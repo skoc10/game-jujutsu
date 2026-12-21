@@ -139,4 +139,22 @@ export const quests: QuestStage[] = [
     enemy: 'malgrim',
     realm: 'curse',
   },
+  {
+    id: 'mirror',
+    title: 'Aynadaki',
+    brief: 'Malgrim düştü ve nöbet sana geçti. Ama tahtın arkasında bir ayna vardı. İllüzyon Evreni: burada yer hafif, zıplayışın uzun. Ayna kırıklarını topla ve bütün bunları kimin düşlediğini gör.',
+    objective: {
+      verb: 'collect',
+      noun: 'Ayna Kırığı',
+      plural: 'Ayna Kırıklarını',
+      items: [
+        { id: 'shard-1', x: 72, z: 55 },
+        { id: 'shard-2', x: -76, z: -39 },
+        { id: 'shard-3', x: 40, z: 123 },
+      ],
+    },
+    site: { name: 'Ayna Gölü', x: 30, z: 64, radius: 4 },
+    enemy: 'eidolon',
+    realm: 'illusion',
+  },
 ];
