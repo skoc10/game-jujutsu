@@ -22,6 +22,7 @@ import {
   SCHOOL_PEAK,
 } from '../../world/layout';
 import { bearingTo, stepPlayer } from '../../world/movement';
+import { feel, shaken } from './feel';
 import { canEnterBattle, currentWaypoint, itemInReach } from '../../world/quest';
 
 const MOUSE_SENSITIVITY = 0.0022;
@@ -67,7 +68,6 @@ export function PlayerController() {
   const hudTimer = useRef(0);
   const walked = useRef(0);
   const stepped = useRef(0);
-  const shake = useRef(0);
   const vy = useRef(0);
   const jumpPressed = useRef(false);
   const place = useRef<string | null>(null);
@@ -156,7 +156,7 @@ export function PlayerController() {
     };
   }, [gl]);
 
-  useFrame((_, rawDt) => {
+  useFrame(({ clock }, rawDt) => {
     const dt = Math.min(rawDt, 0.05);
     const k = held.current;
     let game = useGameStore.getState();
@@ -294,8 +294,6 @@ export function PlayerController() {
 
     if (events.length > 0) {
       fxQueue.push(...events);
-      if (events.some((e) => e.type === 'hurt')) shake.current = 0.25;
-      if (events.some((e) => e.type === 'blast' || e.type === 'beam' || e.type === 'arena')) shake.current = Math.max(shake.current, 0.18);
       game.applyCombat(events);
       game = useGameStore.getState();
       if (game.mode !== 'explore') {
@@ -305,10 +303,10 @@ export function PlayerController() {
       }
     }
 
-    shake.current = Math.max(0, shake.current - dt);
-    const jolt = shake.current * 0.5;
     camera.rotation.order = 'YXZ';
-    camera.rotation.set(player.pitch + Math.sin(shake.current * 70) * jolt * 0.2, player.yaw, Math.sin(shake.current * 55) * jolt * 0.15);
+    const [sx, sy, sz] = shaken(dt, clock.elapsedTime);
+    const [vx, vyaw, vz] = feel.view;
+    camera.rotation.set(player.pitch + sx + vx, player.yaw + sy + vyaw, sz + vz);
     camera.position.set(player.x, player.y + EYE_HEIGHT + Math.sin(walked.current * 1.8) * 0.05, player.z);
 
     hudTimer.current -= dt;

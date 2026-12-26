@@ -1,7 +1,7 @@
-import { Edges, Html, Sparkles, Stars } from '@react-three/drei';
+import { Edges, Sparkles, Stars } from '@react-three/drei';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { CanvasTexture, Color, Object3D, RepeatWrapping, SRGBColorSpace, type AmbientLight, type DirectionalLight, type Group, type HemisphereLight, type InstancedMesh, type Mesh } from 'three';
+import { CanvasTexture, Color, MeshStandardMaterial, Object3D, RepeatWrapping, SRGBColorSpace, type AmbientLight, type DirectionalLight, type Group, type HemisphereLight, type InstancedMesh, type Mesh } from 'three';
 import { bosses } from '../../data/bosses';
 import { quests, type QuestItem, type QuestStage } from '../../data/quests';
 import { realms, type Realm } from '../../data/realms';
@@ -35,8 +35,13 @@ import {
 } from '../../world/layout';
 import { objectiveComplete } from '../../world/quest';
 import { Blights } from './Blights';
+import { Bursts } from './bursts';
 import { CombatFx } from './CombatFx';
 import { DomainDome } from './DomainDome';
+import { Glow, LightPool } from './lights';
+import { Lens, Reflections } from './Lens';
+import { air, Particles } from './particles';
+import { Tallies } from './tallies';
 import { PlayerController } from './PlayerController';
 
 const FRAGMENT_COLOR = '#5ad1ff';
@@ -320,8 +325,8 @@ function Towers() {
               )),
             ),
           )}
-          <pointLight position={[0, 5.5, 0]} color="#ffb070" intensity={18} distance={14} />
-          <pointLight position={[0, 9.5, 0]} color="#8fb7ff" intensity={18} distance={14} />
+          <Glow position={[0, 5.5, 0]} color="#ffb070" intensity={18} distance={14} />
+          <Glow position={[0, 9.5, 0]} color="#8fb7ff" intensity={18} distance={14} />
         </group>
       ))}
     </>
@@ -359,7 +364,7 @@ function ChestMesh({ chest, open }: { chest: Chest; open: boolean }) {
             <meshBasicMaterial color="#ffd76a" toneMapped={false} />
           </mesh>
           <Sparkles count={14} scale={[1.6, 1.6, 1.6]} position={[0, 1, 0]} size={3} speed={0.5} color="#ffd76a" />
-          <pointLight position={[0, 1, 0.4]} color="#ffd76a" intensity={7} distance={7} />
+          <Glow position={[0, 1, 0.4]} color="#ffd76a" intensity={7} distance={7} />
         </>
       )}
     </group>
@@ -412,7 +417,7 @@ function Graveyard() {
         <boxGeometry args={[5, 0.35, 0.5]} />
         <meshStandardMaterial color="#3b3e4c" roughness={1} flatShading />
       </mesh>
-      <pointLight position={[graveyard.x, 3, graveyard.z]} color="#7fa6ff" intensity={40} distance={26} />
+      <Glow position={[graveyard.x, 3, graveyard.z]} color="#7fa6ff" intensity={40} distance={26} />
     </>
   );
 }
@@ -434,25 +439,41 @@ const PEAKS = Array.from({ length: 13 }, (_, i) => {
   return { x: Math.cos(a) * d, z: Math.sin(a) * d, h, r: 26 + hash(i, 43) * 20, snow: h > 78, turn: hash(i, 44) * 3 };
 });
 
+/** The colour of the far air, kept the same as the sky. */
+const haze = { value: new Color(SKY) };
+
+/** Far rock: it fades into the air towards its foot, the way a real range does. */
+function farRock(color: string, glow = '#000000'): MeshStandardMaterial {
+  const m = new MeshStandardMaterial({ color, emissive: glow, emissiveIntensity: 0.35, roughness: 1, flatShading: true, fog: false });
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.uHaze = haze;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying float vHigh;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvHigh = (modelMatrix * vec4(transformed, 1.)).y;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vHigh; uniform vec3 uHaze;')
+      .replace('#include <opaque_fragment>', 'outgoingLight = mix(outgoingLight, uHaze, .3 + .65 * smoothstep(75., 4., vHigh));\n#include <opaque_fragment>');
+  };
+  return m;
+}
+const ROCKS = [farRock('#2b3350'), farRock('#242b45'), farRock('#1f2640'), farRock('#eef3ff', '#8ea4d8')] as const;
+
 function Mountains() {
   return (
     <>
       {PEAKS.map((p, i) => (
         <group key={i} position={[p.x, 0, p.z]} rotation={[0, p.turn, 0]}>
-          <mesh position={[0, p.h / 2 - 2, 0]}>
+          <mesh position={[0, p.h / 2 - 2, 0]} material={ROCKS[i % 2 ? 0 : 1]}>
             <coneGeometry args={[p.r, p.h, 6]} />
-            <meshStandardMaterial color={i % 2 ? '#2b3350' : '#242b45'} roughness={1} flatShading fog={false} />
           </mesh>
           {/* a shoulder beside the summit, so the range does not look like a row of cones */}
-          <mesh position={[p.r * 0.55, p.h * 0.3 - 2, p.r * 0.2]}>
+          <mesh position={[p.r * 0.55, p.h * 0.3 - 2, p.r * 0.2]} material={ROCKS[2]}>
             <coneGeometry args={[p.r * 0.7, p.h * 0.6, 5]} />
-            <meshStandardMaterial color="#1f2640" roughness={1} flatShading fog={false} />
           </mesh>
           {p.snow && (
             <>
-              <mesh position={[0, p.h * 0.84 - 2, 0]}>
+              <mesh position={[0, p.h * 0.84 - 2, 0]} material={ROCKS[3]}>
                 <coneGeometry args={[p.r * 0.33, p.h * 0.33, 6]} />
-                <meshStandardMaterial color="#eef3ff" emissive="#8ea4d8" emissiveIntensity={0.35} roughness={0.9} flatShading fog={false} />
               </mesh>
               {/* snow falling around the summit */}
               <Sparkles count={70} scale={[p.r * 1.6, p.h * 0.5, p.r * 1.6]} position={[0, p.h * 0.7, 0]} size={26} speed={0.6} opacity={0.9} color="#ffffff" />
@@ -564,7 +585,7 @@ function Peaks() {
         </group>
       ))}
       {[0.25, 0.75].map((f) => (
-        <pointLight key={f} position={[sx, SCHOOL_PEAK.h * f + 4, st.foot + (st.top - st.foot) * f]} color="#ffcf8a" intensity={40} distance={26} />
+        <Glow key={f} position={[sx, SCHOOL_PEAK.h * f + 4, st.foot + (st.top - st.foot) * f]} color="#ffcf8a" intensity={40} distance={26} />
       ))}
       {/* snow-capped crags behind the school */}
       {[-70, -57, -44, -31, -18].map((x, i) => (
@@ -583,8 +604,30 @@ function Peaks() {
   );
 }
 
+/** The school's name, painted once. */
+function paintSign(): CanvasTexture {
+  const canvas = document.createElement('canvas');
+  [canvas.width, canvas.height] = [768, 192];
+  const g = canvas.getContext('2d')!;
+  g.fillStyle = '#1a0f12';
+  g.fillRect(0, 0, 768, 192);
+  g.strokeStyle = '#c99a3f';
+  g.lineWidth = 6;
+  g.strokeRect(12, 12, 744, 168);
+  g.font = '800 92px "Avenir Next Condensed", "Arial Narrow", sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillStyle = '#ffd98a';
+  g.fillText('CÜCESİ OKULU', 384, 100);
+  const t = new CanvasTexture(canvas);
+  t.colorSpace = SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
 /** Cücesi Okulu: tiered roofs over the hall and wings, a gate with its name, lanterns along the yard. */
 function School() {
+  const sign = useMemo(paintSign, []);
   return (
     <group position={[0, SCHOOL_PEAK.h, 0]}>
       {school.map((b, i) => (
@@ -629,10 +672,20 @@ function School() {
           <boxGeometry args={[7.6, 0.35, 0.5]} />
           <meshStandardMaterial color="#8a2b22" roughness={0.9} />
         </mesh>
-        <Html position={[0, 7.2, 0]} center distanceFactor={22} occlude={false}>
-          <p className="whitespace-nowrap rounded bg-ink-900/85 px-3 py-1 font-display text-xl font-bold tracking-widest text-amber-200 ring-1 ring-amber-300/50">Cücesi Okulu</p>
-        </Html>
-        <pointLight position={[0, 4.5, 2]} color="#ffcf8a" intensity={30} distance={20} />
+        {/* its name on a board, read from either side */}
+        {[0, Math.PI].map((turn) => (
+          <group key={turn} position={[0, 7.15, 0]} rotation={[0, turn, 0]}>
+            <mesh position={[0, 0, 0.09]}>
+              <planeGeometry args={[4.6, 1.15]} />
+              <meshStandardMaterial map={sign} emissiveMap={sign} emissive="#ffffff" emissiveIntensity={0.18} roughness={0.8} />
+            </mesh>
+          </group>
+        ))}
+        <mesh position={[0, 7.15, 0]} castShadow>
+          <boxGeometry args={[4.8, 1.35, 0.16]} />
+          <meshStandardMaterial color="#3a1712" roughness={0.9} />
+        </mesh>
+        <Glow position={[0, 4.5, 2]} color="#ffcf8a" intensity={30} distance={20} />
       </group>
       {/* training posts in the yard */}
       {[-56, -50, -38, -32].map((x) => (
@@ -678,7 +731,7 @@ function Lamps() {
             <boxGeometry args={[0.34, 0.4, 0.34]} />
             <meshBasicMaterial color="#ffd9a0" toneMapped={false} />
           </mesh>
-          <pointLight position={[0, 3.2, 0]} color="#ffcf8a" intensity={26} distance={17} decay={2} />
+          <Glow position={[0, 3.2, 0]} color="#ffcf8a" intensity={26} distance={17} />
         </group>
       ))}
     </>
@@ -728,16 +781,20 @@ function DayCycle() {
   const tint = useMemo(() => new Color(), []);
   const realm = useRealm();
   const [NIGHT_SKY, DAY_SKY] = useMemo(() => [new Color(realm.night), new Color(realm.day)], [realm]);
-  useFrame(({ clock, scene }) => {
+  useFrame(({ clock, scene, gl }) => {
     const phase = (clock.elapsedTime / DAY_LENGTH + 0.7) % 1; // 0 = sunrise, 0.25 = noon, 0.5 = sunset
     const height = Math.sin(phase * Math.PI * 2);
     const day = Math.max(0, Math.min(1, height * 2.5 + 0.5));
     daylight.value = day;
+    air.light = 0.25 + day * 0.75;
+    // the whole picture goes through the tone curve, sky included, so the night is lifted and the noon held back
+    gl.toneMappingExposure = 1.6 - day * 0.5;
     // warm band at sunrise and sunset
     const dusk = Math.max(0, 1 - Math.abs(height) * 4);
     tint.copy(NIGHT_SKY).lerp(DAY_SKY, day).lerp(DUSK_SKY, dusk * 0.6);
     (scene.background as Color).copy(tint);
     scene.fog?.color.copy(tint);
+    haze.value.copy(tint);
     if (scene.fog && 'far' in scene.fog) scene.fog.far = realm.fog + player.y * 6;
     if (ambient.current) ambient.current.intensity = 0.85 + day * 0.9;
     if (hemi.current) hemi.current.intensity = 1.1 + day * 0.9;
@@ -784,12 +841,13 @@ function Moonlight() {
       color="#cdd6ff"
       castShadow
       shadow-mapSize={[2048, 2048]}
-      shadow-camera-left={-45}
-      shadow-camera-right={45}
-      shadow-camera-top={45}
-      shadow-camera-bottom={-45}
+      shadow-camera-left={-34}
+      shadow-camera-right={34}
+      shadow-camera-top={34}
+      shadow-camera-bottom={-34}
       shadow-camera-far={150}
       shadow-bias={-0.0004}
+      shadow-normalBias={0.03}
     />
   );
 }
@@ -834,7 +892,7 @@ function Fragment({ item }: { item: QuestItem }) {
       </group>
       <Sparkles count={24} scale={[2.2, 3, 2.2]} position={[0, 1.6, 0]} size={3} speed={0.5} color={FRAGMENT_COLOR} />
       <Beam color={FRAGMENT_COLOR} radius={0.12} />
-      <pointLight position={[0, 1.4, 0]} color={FRAGMENT_COLOR} intensity={10} distance={10} />
+      <Glow position={[0, 1.4, 0]} color={FRAGMENT_COLOR} intensity={10} distance={10} />
     </group>
   );
 }
@@ -864,7 +922,7 @@ function WardStone({ item, active }: { item: QuestItem; active: boolean }) {
       {active ? (
         <>
           <Sparkles count={30} scale={[2.5, 3.5, 2.5]} position={[0, 1.8, 0]} size={4} speed={0.7} color={WARD_COLOR} />
-          <pointLight position={[0, 1.8, 0.6]} color={WARD_COLOR} intensity={16} distance={13} />
+          <Glow position={[0, 1.8, 0.6]} color={WARD_COLOR} intensity={16} distance={13} />
         </>
       ) : (
         <Beam color={WARD_COLOR} radius={0.1} />
@@ -905,7 +963,7 @@ function BattleSite({ stage }: { stage: QuestStage }) {
       })}
       <Beam color={enemy.accent} radius={0.5} height={44} />
       <Sparkles count={60} scale={[r * 2, 5, r * 2]} position={[0, 2.5, 0]} size={5} speed={0.6} color={enemy.accent} />
-      <pointLight position={[0, 3, 0]} color={enemy.accent} intensity={34} distance={24} />
+      <Glow position={[0, 3, 0]} color={enemy.accent} intensity={34} distance={24} />
     </group>
   );
 }
@@ -944,7 +1002,7 @@ function PortalMesh() {
         ))}
       </group>
       <Beam color={edge} radius={1.2} />
-      <pointLight position={[0, 2.5, 0]} color={edge} intensity={90} distance={30} />
+      <Glow position={[0, 2.5, 0]} color={edge} intensity={90} distance={30} />
       <Sparkles count={60} scale={[5, 6, 5]} position={[0, 3, 0]} size={6} speed={1.2} color={edge} />
     </group>
   );
@@ -1001,19 +1059,22 @@ function Motes() {
 
 export function WorldScene() {
   const pixel = useGameStore((s) => s.pixel);
+  // steps down by itself on a machine that cannot keep up
+  const [quality, setQuality] = useState(0);
   return (
     <Canvas
       shadows
+      // the picture is antialiased where it is composed, not here
+      gl={{ antialias: false, powerPreference: 'high-performance' }}
       // small square pixels: draw at a fraction of the size and scale up without smoothing
-      key={pixel ? 'pixel' : 'smooth'}
-      gl={{ antialias: !pixel }}
       style={{ imageRendering: pixel ? 'pixelated' : 'auto' }}
       camera={{ fov: 72, near: 0.1, far: 560, position: [START.x, EYE_HEIGHT, START.z] }}
-      dpr={pixel ? 0.4 : [1, 1.75]}
+      dpr={pixel ? 0.4 : [1, [1.75, 1.3, 1][quality]!]}
       data-testid="world-canvas"
     >
       <color attach="background" args={[SKY]} />
       <fog attach="fog" args={[SKY, 24, 110]} />
+      <Reflections />
       <DayCycle />
       <Moonlight />
 
@@ -1039,6 +1100,11 @@ export function WorldScene() {
       <DomainDome />
       <PlayerController />
       <CombatFx />
+      <Bursts />
+      <Particles />
+      <Tallies />
+      <LightPool />
+      <Lens quality={quality} onSlow={() => setQuality((q) => Math.min(2, q + 1))} />
     </Canvas>
   );
 }

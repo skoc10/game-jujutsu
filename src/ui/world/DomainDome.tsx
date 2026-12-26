@@ -5,6 +5,7 @@ import { BackSide, type Group, type Mesh } from 'three';
 import { getHero, type HeroId } from '../../data/heroes';
 import { combat } from '../../store/gameStore';
 import { DOMAIN_RADIUS, DOMAIN_TIME } from '../../world/combat';
+import { Glow } from './lights';
 
 const R = DOMAIN_RADIUS;
 const ring = (count: number) => Array.from({ length: count }, (_, i) => (i / count) * Math.PI * 2);
@@ -219,7 +220,7 @@ export function DomainDome() {
         <ringGeometry args={[R - 0.5, R, 64]} />
         <meshBasicMaterial color={glow} toneMapped={false} />
       </mesh>
-      <pointLight position={[0, 8, 0]} color={glow} intensity={220} distance={R * 2.2} decay={1.6} />
+      <Glow position={[0, 8, 0]} color={glow} intensity={320} distance={R * 2.2} />
       <Scene glow={glow} />
     </group>
   );

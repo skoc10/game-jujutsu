@@ -413,7 +413,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   },
 
   portal: null,
-  pixel: true,
+  pixel: false,
   togglePixel: () => set({ pixel: !get().pixel, toast: toast(get().pixel ? 'Piksel görünümü kapalı.' : 'Piksel görünümü açık.') }),
 
   buySword: (id) => {
