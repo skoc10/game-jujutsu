@@ -216,7 +216,7 @@ describe('key layout', () => {
   it('finds the action for a key, treating both Shift keys alike', () => {
     expect(actionFor(DEFAULT_BINDINGS, 'KeyW')).toBe('forward');
     expect(actionFor(DEFAULT_BINDINGS, 'ShiftRight')).toBe('sprint');
-    expect(actionFor(DEFAULT_BINDINGS, 'KeyP')).toBeUndefined();
+    expect(actionFor(DEFAULT_BINDINGS, 'KeyJ')).toBeUndefined();
   });
 
   it('rebinds a key, swapping with whatever used it before', () => {

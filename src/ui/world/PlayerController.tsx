@@ -115,6 +115,7 @@ export function PlayerController() {
       if (action === 'interact') usePressed.current = true;
       else if (action === 'swap') store().swapStance();
       else if (action === 'mute') store().toggleMute();
+      else if (action === 'pixel') store().togglePixel();
       const skill = SKILL_KEYS[action];
       if (skill) pendingActions.push(skill);
     };
@@ -241,7 +242,10 @@ export function PlayerController() {
     // What E would do here, in order: quest object, chest, a hunter to talk to, a sealed nest.
     const stage = quests[game.stage]!;
     const ground = player.y < 1;
-    const item = ground ? itemInReach(stage, game.done, player) : undefined;
+    // an objective can stand on a peak: it is reached from its own height, not only from the ground
+    const near = itemInReach(stage, game.done, player);
+    const item = near && Math.abs(player.y - (near.y ?? 0)) < 1.5 ? near : undefined;
+    combat.realm = stage.realm;
     const chest = chestInReach(player, player.y, game.opened);
     // the school's people stand up on the mountain; those already in the team are walking with you instead
     const atSchool = player.y > SCHOOL_PEAK.h - 1;

@@ -21,6 +21,7 @@ export type BindAction =
   | 'wheel'
   | 'map'
   | 'command'
+  | 'pixel'
   | 'nextMove'
   | 'veil'
   | 'tonic'
@@ -51,6 +52,7 @@ export const DEFAULT_BINDINGS: Bindings = {
   wheel: 'KeyR',
   map: 'KeyB',
   command: 'KeyQ',
+  pixel: 'KeyP',
   nextMove: 'KeyY',
   veil: 'KeyZ',
   tonic: 'KeyH',
@@ -80,6 +82,7 @@ export const BIND_LABELS: Record<BindAction, string> = {
   wheel: 'Ruh / Top çarkı',
   map: 'Büyük harita',
   command: 'Ruha seçili hareketi yaptır',
+  pixel: 'Piksel görünümü aç/kapat',
   nextMove: 'Ruh hareketini değiştir',
   veil: 'Dokunulmaz Perde',
   tonic: 'İksir iç',
@@ -122,7 +125,7 @@ export function actionFor(bindings: Bindings, code: string): BindAction | undefi
   return (Object.keys(bindings) as BindAction[]).find((action) => bindings[action] === normal);
 }
 
-const STORAGE_KEY = 'seal-hunters-keys-v6';
+const STORAGE_KEY = 'seal-hunters-keys-v7';
 
 export function loadBindings(): Bindings {
   try {

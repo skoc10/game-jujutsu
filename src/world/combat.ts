@@ -101,6 +101,7 @@ export const MOVES: Record<SpiritMove, { name: string; text: string; cooldown: n
   volley: { name: 'Hava Topu', text: 'Uçan ruhlar görebildiği her lanete birer hava topu atar.', cooldown: 6, who: ['hawk', 'roc'] },
 };
 export const MOVE_ORDER: SpiritMove[] = ['spin', 'vortex', 'volley'];
+const ARCANE_RANGE = 9;
 const SPIN_RADIUS = 4.5;
 const SPIN_DAMAGE = 90;
 export const VORTEX_RADIUS = 9;
@@ -281,6 +282,8 @@ export interface Foe extends Point {
   /** Seconds until the next leap, and where the current one will land. */
   /** Seconds left of being thrown through the air by a crowned blow; whatever it meets on the way breaks. */
   flung?: number;
+  /** Spirit-touched: a stronger, half-there version met in the Ruh Diyarı. */
+  spectral?: boolean;
   leapIn?: number;
   tx?: number;
   tz?: number;
@@ -367,6 +370,8 @@ export interface CombatState {
   /** The hunter is on the mount's back, in the air. */
   riding: boolean;
   pools: Pool[];
+  /** Which realm the hunt is in; the Ruh Diyarı changes what the nests hold. */
+  realm: string;
   vortices: Vortex[];
   /** The order Q gives, and the seconds until each order can be given again. */
   move: SpiritMove;
@@ -406,6 +411,7 @@ export type CombatEvent =
   | { type: 'slamWarn'; x: number; z: number; radius: number; time: number }
   | { type: 'bossRise'; kind: BossKind }
   | { type: 'bolt'; x: number; z: number }
+  | { type: 'soul'; x: number; z: number }
   | { type: 'crash'; x: number; z: number; what: 'tree' | 'wall' | 'rock' }
   | { type: 'spin'; x: number; z: number; radius: number }
   | { type: 'vortex'; x: number; z: number }
@@ -452,6 +458,7 @@ export function createCombat(level = 1, seed = 7): CombatState {
     mount: MOUNT_TIME,
     riding: false,
     pools: [],
+    realm: 'valley',
     vortices: [],
     move: 'spin',
     moveIn: { spin: 0, vortex: 0, volley: 0 },
@@ -479,7 +486,7 @@ export function createCombat(level = 1, seed = 7): CombatState {
  */
 export function resetCombat(state: CombatState, level: number, fresh = false): void {
   const beaten = fresh ? [] : traps.filter((t) => (t.guardian || t.spirit) && state.traps[t.id]?.state === 'cleared');
-  const picks = fresh ? {} : { orbPick: state.orbPick, spirit: state.spirit };
+  const picks = fresh ? {} : { orbPick: state.orbPick, spirit: state.spirit, realm: state.realm };
   if (fresh) mendAll();
   Object.assign(state, createCombat(level, state.rng), { rev: state.rev + 1, nextId: state.nextId }, picks);
   for (const trap of beaten) state.traps[trap.id] = { state: 'cleared', rearm: Infinity };
@@ -570,6 +577,7 @@ function damageFoe(
   if (foe.hp > 0) return;
 
   events.push({ type: 'kill', kind: foe.kind, x: foe.x, z: foe.z, xp: foe.xp });
+  if (foe.spectral) events.push({ type: 'soul', x: foe.x, z: foe.z });
   if (foe.kind === 'wild' && foe.spirit) events.push({ type: 'tamed', spirit: foe.spirit });
   // What it leaves behind depends on how strong it was.
   const chance = roll(state);
@@ -886,10 +894,24 @@ function perform(state: CombatState, progress: Progress, pose: PlayerPose, actio
       state.comboTimer = COMBO_WINDOW;
       if (hasSkill(progress, 'breakpoint') && state.combo % BREAKPOINT_EVERY === 0) multiplier = BREAKPOINT_MULT;
     }
+    const sword = action === 'slash' ? progress.sword : 'steel';
     for (const foe of struck) {
-      damageFoe(state, foe, damage * multiplier, multiplier > 1 || action === 'shock', spec, events);
-      shove(foe, pose, melee.knock * (multiplier > 1 ? 3 : 1), melee.stun);
+      const before = foe.hp;
+      // the Ruh Kılıcı bites twice as deep into what is half spirit already
+      damageFoe(state, foe, damage * multiplier * (sword === 'ghost' && foe.spectral ? 2 : 1), multiplier > 1 || action === 'shock', spec, events);
+      shove(foe, pose, melee.knock * (multiplier > 1 ? 3 : 1), melee.stun + (sword === 'ghost' ? 0.7 : 0));
+      // the Lanet Kılıcı drinks: a share of the harm done comes back as health
+      if (sword === 'cursed' && state.hp > 0) state.hp = Math.min(maxHpAt(progress.level), state.hp + (before - Math.max(0, foe.hp)) * 0.06);
       if (state.form > 0 && state.crowned && foe.hp > 0) fling(foe, pose);
+    }
+    if (sword === 'arcane') {
+      // the Mor Büyü Kılıcı throws its cut forward: whatever stands in a narrow line behind the first blights is cut too
+      const facing = forwardOf(pose.yaw);
+      events.push({ type: 'beam', x: pose.x + facing.x * 1.5, z: pose.z + facing.z * 1.5, dx: facing.x, dz: facing.z, length: ARCANE_RANGE });
+      for (const foe of state.foes) {
+        if (foe.hp <= 0 || foe.state === 'rise' || struck.includes(foe)) continue;
+        if (distance(foe, pose) <= ARCANE_RANGE + FOES[foe.kind].radius && angleOff(pose, foe) <= 0.3) damageFoe(state, foe, damage * 0.6, false, spec, events);
+      }
     }
     if (action === 'shock') {
       // the shockwave catches whatever stands near the target
@@ -1210,13 +1232,18 @@ function spring(state: CombatState, trap: TrapDef, level: number, events: Combat
       if (!tuning.variety || !others || roll(state) > 0.45) return kind;
       return others[Math.floor(roll(state) * others.length)]!;
     });
+  // In the Ruh Diyarı the nests hold more, and what they hold is spirit-touched: tougher, harder-hitting, worth more.
+  const spectral = state.realm === 'spirit' && !trap.guardian && !trap.spirit;
+  if (spectral) pack.push(...pack.slice(0, 2));
   pack.forEach((kind, i) => {
-    const stats = foeStats(kind, level);
+    const plain = foeStats(kind, level);
+    const stats = spectral ? { ...plain, hp: Math.round(plain.hp * 1.6), damage: Math.round(plain.damage * 1.3), xp: plain.xp * 2 } : plain;
     const angle = (i / pack.length) * Math.PI * 2 + roll(state) * 0.8;
     const ring = trap.radius + 1.5 + roll(state);
     state.foes.push({
       id: state.nextId++,
       kind,
+      spectral: spectral || undefined,
       spirit: kind === 'wild' ? trap.spirit : undefined,
       trapId: trap.id,
       x: trap.x + Math.cos(angle) * ring,

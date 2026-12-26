@@ -923,8 +923,8 @@ function PortalMesh() {
     }
   });
   if (!portal) return null;
-  const edge = portal.dark ? '#7a2cff' : '#4db8ff';
-  const core = portal.dark ? '#05010a' : '#0a3a8a';
+  const edge = { blue: '#4db8ff', purple: '#c46bff', black: '#5a5a70' }[portal.tone];
+  const core = { blue: '#0a3a8a', purple: '#2a0a4a', black: '#000000' }[portal.tone];
   return (
     <group position={[portal.x, 0, portal.z]}>
       <group ref={ring} position={[0, 2.4, 0]}>
@@ -1000,11 +1000,16 @@ function Motes() {
 }
 
 export function WorldScene() {
+  const pixel = useGameStore((s) => s.pixel);
   return (
     <Canvas
       shadows
+      // small square pixels: draw at a fraction of the size and scale up without smoothing
+      key={pixel ? 'pixel' : 'smooth'}
+      gl={{ antialias: !pixel }}
+      style={{ imageRendering: pixel ? 'pixelated' : 'auto' }}
       camera={{ fov: 72, near: 0.1, far: 560, position: [START.x, EYE_HEIGHT, START.z] }}
-      dpr={[1, 1.75]}
+      dpr={pixel ? 0.4 : [1, 1.75]}
       data-testid="world-canvas"
     >
       <color attach="background" args={[SKY]} />

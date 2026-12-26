@@ -686,6 +686,48 @@ describe('elemental blights, guardians and the strongest form', () => {
     expect(wreck.trees.size + wreck.boxes.size).toBe(0);
   });
 
+  it('nests in the Ruh Diyarı hold more blights, and they are spirit-touched', () => {
+    const trap = traps.find((t) => t.id === 'trap-thicket')!;
+    const plain = createCombat();
+    openTrap(plain, trap, 1);
+    const haunted = createCombat();
+    haunted.realm = 'spirit';
+    openTrap(haunted, trap, 1);
+    expect(haunted.foes.length).toBe(plain.foes.length + 2);
+    expect(haunted.foes.every((f) => f.spectral)).toBe(true);
+    expect(plain.foes.some((f) => f.spectral)).toBe(false);
+    // putting one down yields ruh özü
+    const ghost = haunted.foes[0]!;
+    haunted.foes = [ghost];
+    Object.assign(ghost, { x: FIELD.x, z: FIELD.z - 1.5, hp: 1, state: 'stun', timer: 99, trapId: 'none' });
+    expect(run(haunted, createProgress(), FIELD, 0.1, ['punch'])).toContainEqual(expect.objectContaining({ type: 'soul' }));
+  });
+
+  it('other blades cut harder, and each does something of its own', () => {
+    const steel = { ...createProgress(), learned: [...createProgress().learned] };
+    const cut = (progress: Progress, spectral = false) => {
+      const state = createCombat();
+      state.hp = 10;
+      const near = foe(state, ahead(1.5), 'imp', 100000);
+      const behind = foe(state, ahead(7), 'imp', 100000);
+      near.spectral = spectral || undefined;
+      run(state, progress, FIELD, 0.1, ['slash']);
+      return { dealt: 100000 - near.hp, behind: 100000 - behind.hp, hp: state.hp, stun: near.timer };
+    };
+    const base = cut(steel);
+    expect(base.behind).toBe(0);
+    const arcane = cut({ ...steel, sword: 'arcane' });
+    expect(arcane.dealt).toBeGreaterThan(base.dealt);
+    expect(arcane.behind).toBeGreaterThan(0);
+    const cursed = cut({ ...steel, sword: 'cursed' });
+    expect(cursed.dealt).toBeGreaterThan(arcane.dealt);
+    expect(cursed.hp).toBeGreaterThan(10);
+    expect(cut({ ...steel, sword: 'ghost' }, true).dealt).toBeGreaterThan(cut({ ...steel, sword: 'ghost' }).dealt * 1.9);
+    // honing and ruh özü both add to it
+    expect(damageScale({ ...steel, edge: 3 }, 'blade')).toBeCloseTo(damageScale(steel, 'blade') * 1.3);
+    expect(damageScale({ ...steel, soul: 10 }, 'fist')).toBeCloseTo(damageScale(steel, 'fist') * 1.1);
+  });
+
   it('the later great blights are each stronger than the last', () => {
     const order = ['pyre', 'vesper', 'hrimm', 'morrow', 'aurel', 'malgrim', 'eidolon'] as const;
     for (let i = 1; i < order.length; i++) expect(FOES[order[i]!].hp).toBeGreaterThan(FOES[order[i - 1]!].hp);

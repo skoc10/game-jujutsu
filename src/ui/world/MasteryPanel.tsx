@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { getHero } from '../../data/heroes';
-import { useGameStore } from '../../store/gameStore';
+import { edgeCost, MAX_EDGE, MAX_SOUL, swords } from '../../data/swords';
+import { SPIRIT_STAGE, useGameStore } from '../../store/gameStore';
 import { BookTab, TeamTab } from './BookTabs';
 import { BIND_LABELS, keyLabel, RESERVED, type BindAction } from '../../world/bindings';
 import {
@@ -29,6 +30,50 @@ export function slotKey(slot: SkillSlot, bindings: Record<BindAction, string>): 
   return keyLabel(bindings[slot]);
 }
 
+/** Kılıçlar: the blade in hand, the ones that can be forged in the Ruh Diyarı, and honing. */
+function Forge() {
+  const progress = useGameStore((s) => s.progress);
+  const stage = useGameStore((s) => s.stage);
+  const buy = useGameStore((s) => s.buySword);
+  const hone = useGameStore((s) => s.honeSword);
+  const open = stage >= SPIRIT_STAGE;
+  return (
+    <div className="mb-4 rounded-xl bg-ink-800/70 p-4 ring-1 ring-white/10" data-testid="forge">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="font-display text-xl font-bold tracking-wide">Kılıçlar</h3>
+        <p className="text-xs text-mist">
+          Ruh özü {progress.soul}/{MAX_SOUL} (her biri bütün vuruşlara +%1) · {open ? 'Ruh Diyarı’na vardın: dövebilirsin' : 'Yeni kılıçlar Ruh Diyarı’nda dövülür'}
+        </p>
+      </div>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {swords.map((sword) => {
+          const owned = progress.swords.includes(sword.id);
+          const held = progress.sword === sword.id;
+          return (
+            <button
+              key={sword.id}
+              className={`rounded-xl p-3 text-left ring-1 transition ${held ? 'bg-white/15 ring-white' : 'bg-black/30 ring-white/10 hover:bg-white/10'} ${!owned && !open ? 'opacity-50' : ''}`}
+              onClick={() => buy(sword.id)}
+              data-testid={`sword-${sword.id}`}
+            >
+              <span className="block h-1.5 w-full rounded-full" style={{ background: sword.color, boxShadow: `0 0 10px ${sword.color}` }} />
+              <span className="mt-2 block font-display text-lg font-bold">{sword.name}</span>
+              <span className="block text-xs text-white/75">{sword.text}</span>
+              <span className="mt-1 block text-xs text-amber-200">
+                {sword.bonus > 0 ? `+%${Math.round(sword.bonus * 100)} kılıç hasarı · ` : ''}
+                {held ? 'Elinde' : owned ? 'Eline al' : `${sword.cost} parşömen`}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <button className="mt-3 rounded-lg bg-amber-400/20 px-4 py-2 text-sm ring-1 ring-amber-300/40 hover:bg-amber-400/30 disabled:opacity-40" disabled={progress.edge >= MAX_EDGE} onClick={hone} data-testid="hone">
+        Kılıcı bile ({progress.edge}/{MAX_EDGE}){progress.edge < MAX_EDGE ? ` · ${edgeCost(progress.edge)} parşömen · +%10 hasar` : ' · en keskin'}
+      </button>
+    </div>
+  );
+}
+
 function TreeTab({ treeId }: { treeId: MasteryTree }) {
   const progress = useGameStore((s) => s.progress);
   const bindings = useGameStore((s) => s.bindings);
@@ -41,6 +86,7 @@ function TreeTab({ treeId }: { treeId: MasteryTree }) {
 
   return (
     <div className="mt-4" data-testid={`tree-${tree.id}`}>
+      {tree.id === 'blade' && <Forge />}
       <div className="rounded-xl bg-ink-800/70 p-4 ring-1 ring-white/10">
         <div className="flex items-baseline justify-between">
           <h3 className="font-display text-2xl font-bold" style={{ color: tree.color }}>
@@ -114,7 +160,7 @@ const KEY_GROUPS: { title: string; actions: BindAction[] }[] = [
   { title: 'Hareket', actions: ['forward', 'back', 'left', 'right', 'sprint', 'jump'] },
   { title: 'Dövüş', actions: ['swap', 'guard', 'skill1', 'skill2', 'tonic'] },
   { title: 'Teknikler', actions: ['skill3', 'skill4', 'skill5', 'signature', 'command', 'nextMove', 'wheel', 'veil', 'flow', 'domain', 'form'] },
-  { title: 'Diğer', actions: ['interact', 'panel', 'map', 'mute'] },
+  { title: 'Diğer', actions: ['interact', 'panel', 'map', 'pixel', 'mute'] },
 ];
 
 function KeysTab() {

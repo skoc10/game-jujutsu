@@ -1,3 +1,4 @@
+import { EDGE_BONUS, getSword, type SwordId } from '../data/swords';
 import { getHero, type HeroId } from '../data/heroes';
 import type { SpiritKind } from '../data/spirits';
 
@@ -82,6 +83,11 @@ export interface Progress {
   cursed: boolean;
   /** How many of each kind of blight the hunter has put down. */
   kills: Record<string, number>;
+  /** Blades owned, the one in hand, how far it has been honed, and ruh özü gathered. */
+  swords: SwordId[];
+  sword: SwordId;
+  edge: number;
+  soul: number;
   learned: SkillId[];
   /** How many times each skill has been used; skills grow with use. */
   uses: Partial<Record<SkillId, number>>;
@@ -100,6 +106,10 @@ export function createProgress(hero: HeroId = 'ren'): Progress {
     tamed: ['stag'],
     cursed: false,
     kills: {},
+    swords: ['steel'],
+    sword: 'steel',
+    edge: 0,
+    soul: 0,
     learned: [...skills.filter((s) => s.rank === 0).map((s) => s.id), ...def.start],
     uses: {},
   };
@@ -183,7 +193,8 @@ export function relicCount(p: Progress): number {
 
 /** Damage multiplier from level, relics, the hunter's own talent, and the rank of the tree a skill belongs to. */
 export function damageScale(p: Progress, tree: MasteryTree): number {
-  return (1 + 0.1 * (p.level - 1)) * (1 + 0.08 * (rankOf(p.mastery[tree]) - 1)) * (1 + RELIC_BONUS * relicCount(p)) * (1 + (getHero(p.hero).bonus[tree] ?? 0));
+  const blade = tree === 'blade' ? (1 + getSword(p.sword).bonus) * (1 + EDGE_BONUS * p.edge) : 1;
+  return (1 + 0.1 * (p.level - 1)) * (1 + 0.08 * (rankOf(p.mastery[tree]) - 1)) * (1 + RELIC_BONUS * relicCount(p)) * (1 + (getHero(p.hero).bonus[tree] ?? 0)) * blade * (1 + 0.01 * p.soul);
 }
 
 /** Extra multiplier from how practised one particular skill is. */

@@ -958,6 +958,34 @@ function VortexMesh({ vortex }: { vortex: Vortex }) {
   );
 }
 
+/** A spirit-touched blight: a pale violet shell and light around whatever body it has. */
+function Ghost({ foe }: { foe: Foe }) {
+  const ref = useRef<Group>(null);
+  useFrame(({ clock }) => {
+    const g = ref.current;
+    if (!g) return;
+    g.position.set(foe.x, 1.2 * FOES[foe.kind].radius * 2, foe.z);
+    g.rotation.y = clock.elapsedTime * 1.5;
+    g.scale.setScalar(1 + Math.sin(clock.elapsedTime * 4 + foe.id) * 0.08);
+  });
+  const r = FOES[foe.kind].radius * 2 + 0.5;
+  return (
+    <group ref={ref}>
+      <mesh scale={[1, 1.5, 1]}>
+        <icosahedronGeometry args={[r, 1]} />
+        <meshBasicMaterial color="#c46bff" transparent opacity={0.16} wireframe toneMapped={false} />
+      </mesh>
+      {[0, 1, 2].map((i) => (
+        <mesh key={i} position={[Math.cos(i * 2.1) * r, Math.sin(i * 1.7) * r * 0.8, Math.sin(i * 2.1) * r]}>
+          <octahedronGeometry args={[0.14, 0]} />
+          <meshBasicMaterial color="#e9c8ff" toneMapped={false} />
+        </mesh>
+      ))}
+      <pointLight color="#c46bff" intensity={6} distance={7} />
+    </group>
+  );
+}
+
 function PoolMesh({ pool }: { pool: Pool }) {
   const ref = useRef<Mesh>(null);
   useFrame(({ clock }) => {
@@ -1726,6 +1754,7 @@ export function Blights() {
           <SpiritMesh key={ally.id} kind={ally.kind} at={ally} ally={ally} />
         ),
       )}
+      {combat.foes.map((foe) => foe.spectral && <Ghost key={`g${foe.id}`} foe={foe} />)}
       {combat.vortices.map((v) => (
         <VortexMesh key={v.id} vortex={v} />
       ))}

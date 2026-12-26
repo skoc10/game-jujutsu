@@ -7,6 +7,7 @@ import { bosses, recruitable, type BossKind } from '../data/bosses';
 import { idleLines, jobs, TEACHER, type Job } from '../data/npcs';
 import { guardianCount } from '../data/traps';
 import { realms } from '../data/realms';
+import { edgeCost, getSword, MAX_EDGE, MAX_SOUL, type SwordId } from '../data/swords';
 import { getSpirit } from '../data/spirits';
 import { relicCount } from '../world/progress';
 import { createCombat, FORM_RELICS, isBoss, resetCombat, SCROLL_VALUE, type CombatAction, type CombatEvent, type SpiritMove, MOVES } from '../world/combat';
@@ -125,10 +126,19 @@ interface GameStore {
   completeItem: (id: string) => void;
   winBattle: (at?: { x: number; z: number }) => void;
   /** The way into the next realm, open where a great blight fell. Black when it leads somewhere darker. */
-  portal: { x: number; z: number; dark: boolean } | null;
+  portal: { x: number; z: number; tone: 'blue' | 'purple' | 'black' } | null;
+  /** Forging, drawing and honing blades; all paid for in scrolls. */
+  buySword: (id: SwordId) => void;
+  honeSword: () => void;
+  /** The picture is drawn in small square pixels. */
+  pixel: boolean;
+  togglePixel: () => void;
   enterPortal: () => void;
   setHud: (hud: HudInfo) => void;
 }
+
+/** The hunt that takes place in the Ruh Diyarı; from there on the other blades can be forged. */
+export const SPIRIT_STAGE = quests.findIndex((q) => q.realm === 'spirit');
 
 /** The player plus four. */
 export const TEAM_MAX = 4;
@@ -226,6 +236,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
           bossDown = true;
           beaten = e.kind;
           beatenAt = { x: e.x, z: e.z };
+        }
+      } else if (e.type === 'soul') {
+        if (progress.soul < MAX_SOUL) {
+          progress = { ...progress, soul: progress.soul + 1 };
+          message = `Ruh özü (${progress.soul}/${MAX_SOUL}): bütün vuruşların %${progress.soul} daha güçlü.`;
         }
       } else if (e.type === 'pickup') {
         if (e.kind === 'tonic') {
@@ -398,6 +413,30 @@ export const useGameStore = create<GameStore>((set, get) => ({
   },
 
   portal: null,
+  pixel: true,
+  togglePixel: () => set({ pixel: !get().pixel, toast: toast(get().pixel ? 'Piksel görünümü kapalı.' : 'Piksel görünümü açık.') }),
+
+  buySword: (id) => {
+    const { progress, stage } = get();
+    const sword = getSword(id);
+    if (progress.swords.includes(id)) {
+      playSfx('pickup');
+      return set({ progress: { ...progress, sword: id }, toast: toast(`${sword.name} elinde.`) });
+    }
+    if (stage < SPIRIT_STAGE) return set({ toast: toast('Bu kılıç yalnızca Ruh Diyarı’nda dövülür. Önce oraya var.') });
+    if (progress.scrolls < sword.cost) return set({ toast: toast(`${sword.name} için ${sword.cost} parşömen gerek.`) });
+    playSfx('levelUp');
+    set({ progress: { ...progress, scrolls: progress.scrolls - sword.cost, swords: [...progress.swords, id], sword: id }, toast: toast(`${sword.name} dövüldü ve eline alındı. ${sword.text}`) });
+  },
+
+  honeSword: () => {
+    const { progress } = get();
+    const cost = edgeCost(progress.edge);
+    if (progress.edge >= MAX_EDGE) return set({ toast: toast('Kılıcın daha fazla bilenemez.') });
+    if (progress.scrolls < cost) return set({ toast: toast(`Bilemek için ${cost} parşömen gerek.`) });
+    playSfx('learn');
+    set({ progress: { ...progress, scrolls: progress.scrolls - cost, edge: progress.edge + 1 }, toast: toast(`Kılıç bilendi (${progress.edge + 1}/${MAX_EDGE}): her kesik %10 daha sert.`) });
+  },
 
   winBattle: (at) => {
     const nextStage = get().stage + 1;
@@ -406,9 +445,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const moved = next.realm !== quests[nextStage - 1]!.realm;
     // Another realm is not walked to: a portal opens where the great blight fell, and the hunter steps through.
     if (moved && at) {
-      const dark = next.realm === 'curse' || next.realm === 'illusion';
+      const tone = next.realm === 'spirit' ? 'purple' : next.realm === 'curse' || next.realm === 'illusion' ? 'black' : 'blue';
       playSfx('domain');
-      return set({ portal: { x: at.x, z: at.z, dark }, toast: toast(`${dark ? 'Siyah' : 'Mavi'} bir portal açıldı: ${realms[next.realm].name}. İçine gir.`) });
+      return set({ portal: { x: at.x, z: at.z, tone }, toast: toast(`${{ blue: 'Mavi', purple: 'Mor', black: 'Siyah' }[tone]} bir portal açıldı: ${realms[next.realm].name}. İçine gir.`) });
     }
     set({ stage: nextStage, done: [], toast: toast(`Bölüm ${nextStage + 1}: ${next.title}. ${next.brief}`) });
   },

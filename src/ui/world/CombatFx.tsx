@@ -1,7 +1,9 @@
 import { Html } from '@react-three/drei';
 import { useFrame, useThree } from '@react-three/fiber';
 import { useRef, useState, type RefObject } from 'react';
-import type { Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, PointLight } from 'three';
+import { Color, Object3D, type Group, type InstancedMesh, type Mesh, type MeshBasicMaterial, type MeshStandardMaterial, type PerspectiveCamera, type PointLight } from 'three';
+import { getSpirit } from '../../data/spirits';
+import { getSword } from '../../data/swords';
 import { playSfx, type Sfx } from '../../audio/sfx';
 import { getHero } from '../../data/heroes';
 import { getOrb } from '../../data/orbs';
@@ -23,6 +25,97 @@ interface Fx {
 }
 
 const MAX_FX = 24;
+
+// ---------- Sparks, chips and dust: small cubes thrown out by every blow ----------
+
+const MAX_BITS = 420;
+interface Bit {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  life: number;
+  span: number;
+  size: number;
+  /** How hard gravity pulls: sparks fall, spirit motes rise. */
+  weight: number;
+}
+const bits: Bit[] = Array.from({ length: MAX_BITS }, () => ({ x: 0, y: -99, z: 0, vx: 0, vy: 0, vz: 0, life: 0, span: 1, size: 0, weight: 1 }));
+const bitColors: string[] = Array<string>(MAX_BITS).fill('#ffffff');
+let bitNext = 0;
+let bitDirty = false;
+
+/** Throws `count` cubes out from a point. `up` biases them upward; `weight` below zero makes them float up instead of fall. */
+function burst(at: { x: number; z: number }, y: number, colors: string[], count: number, speed: number, opts: { up?: number; size?: number; span?: number; weight?: number; ring?: boolean } = {}): void {
+  for (let i = 0; i < count; i++) {
+    const b = bits[bitNext]!;
+    const a = Math.random() * Math.PI * 2;
+    const tilt = opts.ring ? 0.15 : Math.random() * Math.PI - Math.PI / 2;
+    const v = speed * (0.45 + Math.random() * 0.75);
+    Object.assign(b, {
+      x: at.x + Math.cos(a) * 0.15,
+      y,
+      z: at.z + Math.sin(a) * 0.15,
+      vx: Math.cos(a) * Math.cos(tilt) * v,
+      vy: Math.sin(tilt) * v + (opts.up ?? 2),
+      vz: Math.sin(a) * Math.cos(tilt) * v,
+      span: (opts.span ?? 0.7) * (0.6 + Math.random() * 0.8),
+      size: (opts.size ?? 0.09) * (0.6 + Math.random() * 0.9),
+      weight: opts.weight ?? 1,
+    });
+    b.life = b.span;
+    bitColors[bitNext] = colors[i % colors.length]!;
+    bitNext = (bitNext + 1) % MAX_BITS;
+  }
+  bitDirty = true;
+}
+
+function Bits() {
+  const mesh = useRef<InstancedMesh>(null);
+  const dummy = useRef(new Object3D());
+  const tint = useRef(new Color());
+  useFrame((_, dt) => {
+    const m = mesh.current;
+    if (!m) return;
+    const d = dummy.current;
+    bits.forEach((b, i) => {
+      if (b.life > 0) {
+        b.life -= dt;
+        b.vy -= 16 * b.weight * dt;
+        b.x += b.vx * dt;
+        b.y += b.vy * dt;
+        b.z += b.vz * dt;
+        // chips bounce once or twice and skid to a stop
+        if (b.y < 0.05 && b.weight > 0) {
+          b.y = 0.05;
+          b.vy = Math.abs(b.vy) * 0.35;
+          b.vx *= 0.6;
+          b.vz *= 0.6;
+        }
+        const s = b.size * Math.min(1, (b.life / b.span) * 2.5);
+        d.position.set(b.x, b.y, b.z);
+        d.rotation.set(b.life * 9, b.life * 7, 0);
+        d.scale.setScalar(Math.max(0, s));
+      } else d.scale.setScalar(0);
+      d.updateMatrix();
+      m.setMatrixAt(i, d.matrix);
+      if (bitDirty) m.setColorAt(i, tint.current.set(bitColors[i]!));
+    });
+    m.instanceMatrix.needsUpdate = true;
+    if (bitDirty && m.instanceColor) m.instanceColor.needsUpdate = true;
+    bitDirty = false;
+  });
+  return (
+    <instancedMesh ref={mesh} args={[undefined, undefined, MAX_BITS]} frustumCulled={false}>
+      <boxGeometry args={[1, 1, 1]} />
+      <meshBasicMaterial toneMapped={false} />
+    </instancedMesh>
+  );
+}
+
+const TREE_SPARKS: Record<string, string[]> = { fist: ['#ffd27a', '#ff8a3c', '#fff3c4'], blade: ['#ffffff', '#bcd4ff', '#7fa8ff'], power: ['#d7a8ff', '#9a5cff', '#ffffff'] };
 let fxId = 1;
 
 const SWING_SOUND: Partial<Record<ActiveSkill, Sfx>> = {
@@ -213,8 +306,17 @@ export function CombatFx() {
   const aura = useRef<PointLight>(null);
   const swing = useRef<{ skill: ActiveSkill; t: number; hand: number }>({ skill: 'punch', t: 1, hand: 0 });
   const drawn = useRef(0);
+  /** How hard the view has just been jolted: heavy blows push the field of view out for a moment. */
+  const kick = useRef(0);
 
   useFrame((_, dt) => {
+    kick.current = Math.max(0, kick.current - dt * 3.5);
+    const cam = camera as PerspectiveCamera;
+    const fov = 72 + kick.current * 7;
+    if (Math.abs(cam.fov - fov) > 0.05) {
+      cam.fov = fov;
+      cam.updateProjectionMatrix();
+    }
     // Drain what the simulation reported this frame.
     if (fxQueue.length > 0) {
       const now = clock.elapsedTime;
@@ -227,12 +329,21 @@ export function CombatFx() {
           if (sound) sounds.add(sound);
         } else if (e.type === 'hit') {
           added.push({ id: fxId++, kind: 'number', x: e.x, z: e.z, born: now, life: 1, text: `${e.amount}${e.crit ? '!' : ''}`, crit: e.crit });
+          // sparks fly from where the blow lands; a blade throws its own colour
+          const sparks = e.tree === 'blade' ? [getSword(useGameStore.getState().progress.sword).color, '#ffffff'] : TREE_SPARKS[e.tree]!;
+          burst(e, 1.2, sparks, e.crit ? 18 : 9, e.crit ? 7 : 4.5, { size: e.crit ? 0.11 : 0.08 });
+          if (e.crit) kick.current = Math.max(kick.current, 0.5);
           sounds.add(e.crit ? 'crit' : 'hit');
         } else if (e.type === 'kill') {
           added.push({ id: fxId++, kind: 'puff', x: e.x, z: e.z, born: now, life: 0.5, radius: 1.8 });
+          // the blight comes apart in dark pieces
+          burst(e, 1, ['#2a1638', '#4a2a66', '#120a1a', '#ff4fd8'], 28, 6, { size: 0.14, span: 1 });
           sounds.add('kill');
         } else if (e.type === 'blast') {
           added.push({ id: fxId++, kind: 'blast', x: e.x, z: e.z, born: now, life: 0.55, radius: e.radius });
+          // dust and grit thrown outward along the ground
+          burst(e, 0.3, ['#8d8778', '#5d584e', '#c8c2b0'], 22, e.radius * 2.2, { ring: true, up: 3, size: 0.12, span: 0.9 });
+          kick.current = Math.max(kick.current, Math.min(1, e.radius / 6));
           sounds.add('blast');
         } else if (e.type === 'pull') {
           added.push({ id: fxId++, kind: 'pull', x: e.x, z: e.z, born: now, life: 0.5 });
@@ -246,6 +357,7 @@ export function CombatFx() {
         } else if (e.type === 'bolt') {
           added.push({ id: fxId++, kind: 'bolt', x: e.x, z: e.z, born: now, life: 0.25, radius: 1.2 });
           zap.current = 0.25;
+          burst(e, 1.2, ['#bfe9ff', '#ffffff', '#6ec0ff'], 12, 5, { size: 0.07 });
           sounds.add('pull');
         } else if (e.type === 'domain') {
           added.push({ id: fxId++, kind: 'wave', x: e.x, z: e.z, born: now, life: 0.8, radius: e.radius });
@@ -255,14 +367,34 @@ export function CombatFx() {
           sounds.add(e.type === 'arena' ? 'boss' : 'pull');
         } else if (e.type === 'summon') {
           added.push({ id: fxId++, kind: 'wave', x: e.x, z: e.z, born: now, life: 0.5, radius: 2.5 });
+          // a spirit arrives in a rising swirl of its own light
+          burst(e, 0.2, [getSpirit(combat.spirit).color, '#ffffff'], 24, 2.5, { weight: -0.35, up: 2, span: 1.2 });
           sounds.add('flow');
-        } else if (e.type === 'form' || e.type === 'mount') sounds.add('domain');
+        } else if (e.type === 'crash') {
+          // splinters or broken stone
+          burst(e, 1.5, e.what === 'tree' ? ['#6a4a2c', '#3a2a1a', '#2f5a3a', '#8a6a44'] : ['#6a6f80', '#4f5360', '#9a9eb0'], 36, 8, { size: 0.2, span: 1.4 });
+          kick.current = 1;
+        } else if (e.type === 'soul') {
+          burst(e, 1, ['#c46bff', '#ffffff', '#7fe8ff'], 16, 1.5, { weight: -0.5, up: 1.5, span: 1.5 });
+          sounds.add('pickup');
+        } else if (e.type === 'spin') burst(e, 1, ['#ffffff', getSpirit(combat.spirit).color], 26, 9, { ring: true, up: 1, size: 0.1 });
+        else if (e.type === 'vortex') burst(e, 0.5, ['#cfe8ff', '#7fc4ff'], 30, 3, { weight: -0.6, span: 1.6 });
+        else if (e.type === 'form') {
+          sounds.add('domain');
+          if (e.on) burst(player, player.y + 1, e.crowned ? ['#050507', '#ff2d55', '#7a0018'] : ['#3a1050', '#b45cff'], 60, 9, { ring: true, up: 4, size: 0.16, span: 1.3 });
+        } else if (e.type === 'mount') sounds.add('domain');
         else if (e.type === 'orb' || e.type === 'veil' || e.type === 'tamed') sounds.add('flow');
-        else if (e.type === 'thrown') sounds.add('blast');
+        else if (e.type === 'thrown') {
+          sounds.add('blast');
+          burst(player, player.y + 1.3, [getOrb(combat.orbPick).color, '#ffffff'], 12, 3, { size: 0.07 });
+        }
         else if (e.type === 'guarded') sounds.add('hit');
         else if (e.type === 'mend') sounds.add('levelUp');
         else if (e.type === 'chill') sounds.add('warn');
-        else if (e.type === 'hurt') sounds.add('hurt');
+        else if (e.type === 'hurt') {
+          sounds.add('hurt');
+          kick.current = Math.max(kick.current, 0.6);
+        }
         else if (e.type === 'pickup' || e.type === 'heal') sounds.add('pickup');
         else if (e.type === 'trapSprung') sounds.add('trap');
         else if (e.type === 'bossRise') sounds.add('boss');
@@ -405,6 +537,7 @@ export function CombatFx() {
         </mesh>
       </group>
       <BladeInHand hand={handR} blade={blade} />
+      <Bits />
       {hero.familiar && (
         <group ref={familiar}>
           <mesh>
@@ -441,6 +574,8 @@ export function CombatFx() {
 /** The blade, carried in the right hand: it copies that hand's pose every frame. */
 function BladeInHand({ hand, blade }: { hand: RefObject<Group | null>; blade: RefObject<Group | null> }) {
   const holder = useRef<Group>(null);
+  const sword = getSword(useGameStore((s) => s.progress.sword));
+  const plain = sword.id === 'steel';
   useFrame(() => {
     const h = hand.current;
     const g = holder.current;
@@ -468,15 +603,15 @@ function BladeInHand({ hand, blade }: { hand: RefObject<Group | null>; blade: Re
         {/* blade with a brighter cutting edge and a tapered tip */}
         <mesh position={[0, 0.62, 0]}>
           <boxGeometry args={[0.05, 1, 0.012]} />
-          <meshStandardMaterial color="#cfd8ee" emissive="#7f9fe0" emissiveIntensity={0.5} metalness={0.9} roughness={0.15} />
+          <meshStandardMaterial color={plain ? '#cfd8ee' : sword.id === 'cursed' ? '#1a0508' : sword.color} emissive={plain ? '#7f9fe0' : sword.color} emissiveIntensity={plain ? 0.5 : 1.6} metalness={0.9} roughness={0.15} />
         </mesh>
         <mesh position={[0.022, 0.62, 0]}>
           <boxGeometry args={[0.008, 1, 0.014]} />
-          <meshBasicMaterial color="#f2f6ff" toneMapped={false} />
+          <meshBasicMaterial color={plain ? '#f2f6ff' : sword.color} toneMapped={false} />
         </mesh>
         <mesh position={[0, 1.17, 0]} rotation={[0, 0, 0]}>
           <coneGeometry args={[0.027, 0.1, 4]} />
-          <meshStandardMaterial color="#cfd8ee" emissive="#7f9fe0" emissiveIntensity={0.5} metalness={0.9} roughness={0.15} />
+          <meshStandardMaterial color={plain ? '#cfd8ee' : sword.id === 'cursed' ? '#1a0508' : sword.color} emissive={plain ? '#7f9fe0' : sword.color} emissiveIntensity={plain ? 0.5 : 1.6} metalness={0.9} roughness={0.15} />
         </mesh>
       </group>
     </group>
