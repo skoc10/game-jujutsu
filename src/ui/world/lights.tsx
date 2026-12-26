@@ -1,6 +1,7 @@
 import { useFrame } from '@react-three/fiber';
 import { useRef } from 'react';
-import { Vector3, type Group, type PointLight } from 'three';
+import { ShaderChunk, Vector3, type Group, type PointLight } from 'three';
+import { land } from '../three/scenery/mood';
 
 /**
  * A fixed handful of lights, lent each frame to whatever is brightest and nearest.
@@ -8,6 +9,16 @@ import { Vector3, type Group, type PointLight } from 'three';
  * in the middle of a fight; this way the number of lights never changes.
  */
 const POOL = 8;
+
+// A lamp costs nothing where its light does not reach: skip the shading for it instead of adding zero.
+// This runs before the first material is compiled and serves every material in the game.
+{
+  const at = ShaderChunk.lights_fragment_begin.indexOf('getPointLightInfo( pointLight');
+  const from = ShaderChunk.lights_fragment_begin.indexOf('RE_Direct( directLight', at);
+  if (at > 0 && from > at && !ShaderChunk.lights_fragment_begin.includes('if ( directLight.visible ) RE_Direct')) {
+    ShaderChunk.lights_fragment_begin = `${ShaderChunk.lights_fragment_begin.slice(0, from)}if ( directLight.visible ) ${ShaderChunk.lights_fragment_begin.slice(from)}`;
+  }
+}
 
 interface Wanted {
   x: number;
@@ -56,13 +67,13 @@ export function LightPool() {
 
 const at = new Vector3();
 
-/** Stands in for a `pointLight` on anything that comes and goes. */
-export function Glow({ position, color, intensity, distance }: { position?: [number, number, number]; color: string; intensity: number; distance: number }) {
+/** Stands in for a `pointLight` on anything that comes and goes. A `lamp` pales in daylight. */
+export function Glow({ position, color, intensity, distance, lamp = false }: { position?: [number, number, number]; color: string; intensity: number; distance: number; lamp?: boolean }) {
   const ref = useRef<Group>(null);
   useFrame(() => {
     if (!ref.current) return;
     ref.current.getWorldPosition(at);
-    shine(at.x, at.y, at.z, color, intensity, distance);
+    shine(at.x, at.y, at.z, color, lamp ? intensity * (0.2 + 0.8 * land.uNight.value) : intensity, distance);
   });
   return <group ref={ref} position={position} />;
 }

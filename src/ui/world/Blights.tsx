@@ -7,6 +7,9 @@ import { getSword } from '../../data/swords';
 import { traps, type TrapDef } from '../../data/traps';
 import { combat, useGameStore } from '../../store/gameStore';
 import { ARENA_RADIUS, VORTEX_RADIUS, type Drop, type Foe, type Pool, type Projectile, type Vortex } from '../../world/combat';
+import { nestBody, nestDoor, slab } from '../three/scenery/buildings';
+import { once } from '../three/scenery/kit';
+import { built } from '../three/scenery/material';
 import { ACTOR_KEYS, createActor, getModel } from '../three/models';
 import { CompanionActor, deathTime, FoeActor, SpiritActor, VillageHunters } from './Actors';
 import { NOISE } from './bursts';
@@ -264,7 +267,7 @@ function Nest({ trap }: { trap: TrapDef }) {
   const rune = useRef<Mesh>(null);
   const open = useRef(0);
   const stone = trap.guardian;
-  const wood = stone ? '#2a2630' : '#6a4a2c';
+  const kind = stone ? 'stone' : trap.spirit ? 'shrine' : 'wood';
   const trim = stone ? '#ff2d55' : trap.spirit ? getSpirit(trap.spirit).color : '#b06cff';
 
   useFrame(({ clock }, dt) => {
@@ -285,66 +288,29 @@ function Nest({ trap }: { trap: TrapDef }) {
         <ringGeometry args={[trap.radius - 0.3, trap.radius, 5]} />
         <meshBasicMaterial color={trim} transparent opacity={0.3} depthWrite={false} toneMapped={false} />
       </mesh>
-      {/* post */}
-      <mesh position={[0, 0.75, 0]} castShadow>
-        <cylinderGeometry args={[0.08, 0.11, 1.5, 6]} />
-        <meshStandardMaterial color={stone ? '#1c1a22' : '#4a3520'} roughness={1} />
-      </mesh>
-      <group position={[0, 1.5, 0]} scale={stone ? 1.35 : 1}>
-        {/* box: floor, back and sides; the front is the two flaps */}
-        <mesh position={[0, 0.03, 0]} castShadow>
-          <boxGeometry args={[0.8, 0.06, 0.7]} />
-          <meshStandardMaterial color={wood} roughness={1} />
-        </mesh>
-        <mesh position={[0, 0.4, -0.32]} castShadow>
-          <boxGeometry args={[0.8, 0.74, 0.06]} />
-          <meshStandardMaterial color={wood} roughness={1} />
-        </mesh>
-        {[-0.37, 0.37].map((x) => (
-          <mesh key={x} position={[x, 0.4, 0]} castShadow>
-            <boxGeometry args={[0.06, 0.74, 0.7]} />
-            <meshStandardMaterial color={wood} roughness={1} />
+      <group scale={stone ? [1.3, 1, 1.3] : 1}>
+        <mesh geometry={once(`nest-${kind}`, 31, (b) => nestBody(b, kind))} material={built} castShadow receiveShadow />
+        <group position={[0, 1.5, 0]}>
+          {/* the dark inside, lit while blights are out */}
+          <mesh ref={hole} position={[0, 0.4, 0.3]}>
+            <planeGeometry args={[0.66, 0.68]} />
+            <meshBasicMaterial color={trim} transparent opacity={0} toneMapped={false} />
           </mesh>
-        ))}
-        {/* pitched roof */}
-        <mesh position={[-0.24, 0.92, 0]} rotation={[0, 0, 0.6]} castShadow>
-          <boxGeometry args={[0.62, 0.05, 0.86]} />
-          <meshStandardMaterial color={stone ? '#17151c' : '#3a2a1c'} roughness={1} />
-        </mesh>
-        <mesh position={[0.24, 0.92, 0]} rotation={[0, 0, -0.6]} castShadow>
-          <boxGeometry args={[0.62, 0.05, 0.86]} />
-          <meshStandardMaterial color={stone ? '#17151c' : '#3a2a1c'} roughness={1} />
-        </mesh>
-        {/* the dark inside, lit while blights are out */}
-        <mesh ref={hole} position={[0, 0.4, 0.3]}>
-          <planeGeometry args={[0.66, 0.68]} />
-          <meshBasicMaterial color={trim} transparent opacity={0} toneMapped={false} />
-        </mesh>
-        {/* two flaps hinged at the outer edges, each with half of the round entrance and a sealing band */}
-        {[
-          [-0.37, flapL, 1],
-          [0.37, flapR, -1],
-        ].map(([x, ref, dir]) => (
-          <group key={x as number} ref={ref as React.RefObject<Group>} position={[x as number, 0.4, 0.35]}>
-            <mesh position={[(dir as number) * 0.185, 0, 0]} castShadow>
-              <boxGeometry args={[0.37, 0.72, 0.04]} />
-              <meshStandardMaterial color={wood} roughness={1} />
-            </mesh>
-            <mesh position={[(dir as number) * 0.31, 0.05, 0.022]}>
-              <circleGeometry args={[0.1, 12, (dir as number) > 0 ? Math.PI / 2 : -Math.PI / 2, Math.PI]} />
-              <meshBasicMaterial color="#050508" />
-            </mesh>
-            <mesh position={[(dir as number) * 0.185, -0.2, 0.024]}>
-              <planeGeometry args={[0.36, 0.07]} />
-              <meshBasicMaterial color={trim} toneMapped={false} />
-            </mesh>
-          </group>
-        ))}
-        {/* perch */}
-        <mesh position={[0, 0.16, 0.45]} rotation={[Math.PI / 2, 0, 0]}>
-          <cylinderGeometry args={[0.02, 0.02, 0.2, 6]} />
-          <meshStandardMaterial color="#2a1d12" roughness={1} />
-        </mesh>
+          {/* two doors hinged at the outer edges, each with half of the round entrance and a sealing band */}
+          {([[-0.355, flapL, 1], [0.355, flapR, -1]] as const).map(([x, ref, dir]) => (
+            <group key={x} ref={ref} position={[x, 0.4, 0.35]}>
+              <mesh geometry={once(`nest-door-${kind}-${dir}`, 33, (b) => nestDoor(b, kind, dir))} material={built} castShadow />
+              <mesh position={[dir * 0.355, 0.05, 0.022]}>
+                <circleGeometry args={[0.12, 16, dir > 0 ? Math.PI / 2 : -Math.PI / 2, Math.PI]} />
+                <meshBasicMaterial color="#050508" />
+              </mesh>
+              <mesh position={[dir * 0.18, -0.17, 0.034]}>
+                <planeGeometry args={[0.35, 0.07]} />
+                <meshBasicMaterial color={trim} toneMapped={false} />
+              </mesh>
+            </group>
+          ))}
+        </group>
       </group>
       {stone && <Glow position={[0, 2.4, 0.6]} color={trim} intensity={8} distance={9} />}
     </group>
@@ -368,12 +334,17 @@ function ArenaWall() {
     <group ref={root} visible={false}>
       {Array.from({ length: slabs }, (_, i) => {
         const a = (i / slabs) * Math.PI * 2;
-        const h = 4 + ((i * 7) % 5) * 0.5;
+        const shape = i % 6;
         return (
-          <mesh key={i} position={[Math.cos(a) * (ARENA_RADIUS + 0.6), h / 2, Math.sin(a) * (ARENA_RADIUS + 0.6)]} rotation={[0, -a + Math.PI / 2, ((i % 3) - 1) * 0.06]} castShadow>
-            <boxGeometry args={[2.6, h, 1.1]} />
-            <meshStandardMaterial color={i % 2 ? '#4a3a2a' : '#3d3024'} roughness={1} flatShading />
-          </mesh>
+          <mesh
+            key={i}
+            geometry={once(`slab-${shape}`, shape + 50, (b) => slab(b, 4.2 + shape * 0.42, shape * 2.3))}
+            material={built}
+            position={[Math.cos(a) * (ARENA_RADIUS + 0.7), -0.1, Math.sin(a) * (ARENA_RADIUS + 0.7)]}
+            rotation={[0, -a + Math.PI / 2, ((i % 3) - 1) * 0.06]}
+            castShadow
+            receiveShadow
+          />
         );
       })}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.06, 0]}>
